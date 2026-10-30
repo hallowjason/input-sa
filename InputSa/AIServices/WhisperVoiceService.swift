@@ -32,6 +32,7 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         do { try audio.start() } catch { startError = error; return }
         recorder = audio
         isRecording = true
+        runtime.prewarm()
         levelTimer = Timer.scheduledTimer(withTimeInterval: 0.04, repeats: true) { [weak self] _ in
             guard let self = self, self.isRecording else { return }
             self.onLevelUpdate?(self.recorder?.level ?? 0)
@@ -44,7 +45,7 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         isRecording = false
         stopTimers()
         recorder?.stop(); recorder = nil
-        partialRequest?.cancel(); partialRequest = nil
+        partialRequest = nil   // detached for the same reason as in stopAndTranscribeDetailed
         finalRequest?.cancel(); finalRequest = nil
         let completion = pendingCompletion; pendingCompletion = nil
         completion?(.failure(URLError(.cancelled)))
@@ -60,8 +61,10 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         isRecording = false
         stopTimers()
         audio.stop(); recorder = nil
-        // This explicitly stops the partial computation, not merely its UI callback.
-        partialRequest?.cancel(); partialRequest = nil
+        // Detach, don't cancel: cancelling an in-flight decode kills the server, and
+        // reloading the model costs ~15 s versus ~1.5 s to let the caption finish.
+        // The serial runtime queue runs the final decode right after it.
+        partialRequest = nil
         guard audio.duration >= 0.8 else { completion(.failure(WhisperError("錄音太短，請按住快捷鍵後再說話。"))); return }
         let wav: Data
         do { wav = try audio.snapshot() } catch { completion(.failure(error)); return }

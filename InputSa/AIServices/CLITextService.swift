@@ -17,6 +17,26 @@ final class CLITextService {
         executable(provider: provider) != nil
     }
 
+    /// Run the read-only account probe while the user is still speaking so the
+    /// CLI is paged in before the real call (cold: ~10 s, warm: ~2.5 s). The
+    /// result is discarded; every polish call still runs its own account check.
+    func prewarm(provider: APIKeyStore.PolishProvider) {
+        guard provider == .claude, let executable = executableResolver(provider),
+              environmentValidator(provider) else { return }
+        let probe = Process()
+        probe.executableURL = executable
+        probe.arguments = Self.claudeAccountArguments
+        probe.standardInput = FileHandle.nullDevice
+        probe.standardOutput = FileHandle.nullDevice
+        probe.standardError = FileHandle.nullDevice
+        try? probe.run()
+    }
+
+    static let claudeAccountArguments = [
+        "--safe-mode", "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}",
+        "auth", "status", "--json"
+    ]
+
     @discardableResult
     func enhance(text: String, mode: TranscriptionMode, provider: APIKeyStore.PolishProvider,
                  priorContext: String? = nil,
@@ -62,10 +82,8 @@ final class CLITextService {
             }
             return CLIProcessRunner.run(input: prompt, prepare: { request in
                 guard provider == .claude else { throw CLITextError.unsupportedProvider }
-                var accountCommand = CLIProcessConfiguration(executable: executable, arguments: [
-                    "--safe-mode", "--setting-sources", "", "--settings", "{\"disableAllHooks\":true}",
-                    "auth", "status", "--json"
-                ], output: .standardOutput)
+                var accountCommand = CLIProcessConfiguration(executable: executable,
+                    arguments: Self.claudeAccountArguments, output: .standardOutput)
                 accountCommand.timeout = 8
                 let account = try CLIProcessRunner.captureMetadata(accountCommand, request: request)
                 guard Self.permitsPersonalClaudeAccount(account), self.environmentValidator(provider)

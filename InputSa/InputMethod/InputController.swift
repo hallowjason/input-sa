@@ -605,6 +605,8 @@ final class InputController: NSObject {
         recordingTargetElement = focusedElement()  // snapshot before HUD steals focus
         if dictationPolishProvider == .apple {
             ApplePolishService.shared.prewarm()  // wake the local model while the user speaks
+        } else {
+            CLITextService.shared.prewarm(provider: dictationPolishProvider)
         }
         // Mute the speaker while recording so its output can't echo back into the
         // mic (opt-in; endMute on every stop/cancel path is a safe no-op if off).

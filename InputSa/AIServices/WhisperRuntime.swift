@@ -49,6 +49,16 @@ final class WhisperRuntime {
 
     deinit { shutdown() }
 
+    /// Decode 1.1 s of silence while the user speaks. After a long idle macOS has
+    /// paged out the model and the first decode takes ~7 s instead of ~1.5 s;
+    /// this pays that cost during recording instead of after key-up.
+    /// (whisper.cpp skips inputs under 1 s, which would warm nothing.)
+    func prewarm() {
+        lock.lock(); let busy = active != nil; lock.unlock()
+        guard !busy, let wav = try? WhisperWAV.encode(pcm: Data(count: 35_200)) else { return }
+        transcribe(wav: wav, partial: true) { _ in }
+    }
+
     @discardableResult
     func transcribe(wav: Data, prompt: String = "", partial: Bool = false,
                     completion: @escaping (Result<String, Error>) -> Void) -> WhisperRequest {
