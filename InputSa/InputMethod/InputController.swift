@@ -652,6 +652,7 @@ final class InputController: NSObject {
         let peak = peakRecordedLevel
         if correction { voiceHUD.setState(.processing("轉錄中…")) }
         else { dictationHUD.setStatus("辨識完整錄音中…") }
+        debugLog("key-up, transcribing \(durationMs) ms of audio")
         let service = voiceService
         service.stopAndTranscribeDetailed { [weak self] result in
             DispatchQueue.main.async {
@@ -690,6 +691,7 @@ final class InputController: NSObject {
                         guard self.dictationSession?.receive(snapshot, token: token) == true else { return }
                         self.saveDictationHistory(status: .notSent)
                         self.dictationHUD.setText(transcript)
+                        self.debugLog("transcript ready (\(transcript.count) chars)")
                         self.runAIPolish(transcript, token: token)
                     }
                 }
@@ -1485,7 +1487,9 @@ func inputSaLog(_ msg: String) {
     NSLog("[InputSa] %@", msg)
     let url = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent("Library/Logs/InputSa.log")
-    let line = "\(ISO8601DateFormatter().string(from: Date())) \(msg)\n"
+    let stamp = ISO8601DateFormatter()
+    stamp.formatOptions = [.withInternetDateTime, .withFractionalSeconds]  // stage timings need sub-second
+    let line = "\(stamp.string(from: Date())) \(msg)\n"
     guard let data = line.data(using: .utf8) else { return }
     if let h = try? FileHandle(forWritingTo: url) {
         defer { try? h.close() }

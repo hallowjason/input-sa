@@ -181,7 +181,10 @@ enum CLIProcessRunner {
         child.environment = ["HOME": FileManager.default.homeDirectoryForCurrentUser.path,
                              "USER": NSUserName(), "LOGNAME": NSUserName(),
                              "PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin",
-                             "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "TMPDIR": directory.path]
+                             "LANG": "en_US.UTF-8", "LC_ALL": "en_US.UTF-8", "TMPDIR": directory.path,
+                             // Claude Code otherwise flushes telemetry/update checks before
+                             // exiting, adding ~0.8 s after the answer is already printed.
+                             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1"]
         child.standardInput = stdin; child.standardOutput = stdout; child.standardError = stderr
         defer {
             for handle in [stdin.fileHandleForReading, stdin.fileHandleForWriting,
