@@ -123,7 +123,8 @@ final class ApplePolishService {
             let vocabularyBudget = min(240, max(48, text.count * 2), max(0, 1200 - text.count))
             let terms = DojoCorrectionTable.shared.preferredTerms(
                 for: text, maxTerms: 24, maxCharacters: vocabularyBudget)
-            let prompt = mode.systemPrompt(transcript: text, vocabularyTerms: terms)
+            let hints = DojoCorrectionTable.shared.pronunciationHints(for: text, maxHints: 4)
+            let prompt = mode.systemPrompt(transcript: text, vocabularyTerms: terms, pronunciationHints: hints)
             // Standard polish preserves meaning — output length ≈ input length,
             // so it gets a tight plausibility bound. Custom styles (IG 貼文 etc.)
             // may legitimately expand, so only they keep the loose one.

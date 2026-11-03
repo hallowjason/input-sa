@@ -12,6 +12,8 @@ final class WhisperVoiceService: VoiceServiceProtocol {
     private var levelTimer: Timer?
     private var partialTimer: Timer?
     private var partialRequest: WhisperRequest?
+    /// Latest live caption of this recording; ranks the final pass's prompt terms.
+    private var lastCaption = ""
     private var finalRequest: WhisperRequest?
     private var pendingCompletion: ((Result<VoiceTranscriptionSnapshot, Error>) -> Void)?
     private let runtime: WhisperRuntime
@@ -22,6 +24,7 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         cancelRecording()
         sessionID = UUID()
         startError = nil
+        lastCaption = ""
         guard WhisperRuntime.isSupported else { startError = WhisperError(WhisperRuntime.unavailabilityReason!); return }
         guard ModelManager.shared.isReady else { startError = WhisperError("Whisper 模型尚未下載或仍在驗證，請至偏好設定完成模型準備。"); return }
         guard WhisperRuntime.runtimeInstalled else { startError = WhisperError("App 未附 Whisper 引擎，請重新安裝完整版本。"); return }
@@ -70,7 +73,7 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         do { wav = try audio.snapshot() } catch { completion(.failure(error)); return }
         let token = sessionID
         pendingCompletion = completion
-        finalRequest = runtime.transcribe(wav: wav, prompt: prompt()) { [weak self] result in
+        finalRequest = runtime.transcribe(wav: wav, prompt: prompt(heard: lastCaption)) { [weak self] result in
             guard let self = self, self.sessionID == token, !self.isRecording else { return }
             let completion = self.pendingCompletion; self.pendingCompletion = nil; self.finalRequest = nil
             completion?(result.flatMap { raw in
@@ -90,13 +93,17 @@ final class WhisperVoiceService: VoiceServiceProtocol {
             guard let self = self, self.sessionID == token, self.isRecording else { return }
             self.partialRequest = nil
             if case .success(let text) = result, !text.isEmpty {
-                self.onPartialText?(OpenCCConverter.shared.convert(text))
+                let converted = OpenCCConverter.shared.convert(text)
+                self.lastCaption = converted
+                self.onPartialText?(converted)
             }
         }
     }
 
-    private func prompt() -> String {
-        let terms = DojoCorrectionTable.shared.preferredTerms(for: "", maxTerms: 40, maxCharacters: 800)
+    /// Only ~13 Chinese terms fit Whisper's 224-byte prompt, so terms the live
+    /// caption already heard (or heard as a homophone) take those slots first.
+    private func prompt(heard caption: String = "") -> String {
+        let terms = DojoCorrectionTable.shared.preferredTerms(for: caption, maxTerms: 40, maxCharacters: 800)
         return SpeechRecognitionHints.whisperPrompt(vocabulary: terms)
     }
 

@@ -57,9 +57,10 @@ final class DojoCorrectionTable {
     }
 
     /// Select whole reference terms without transforming the supplied transcript.
-    /// All legacy tiers participate. Explicit mentions in this utterance rank
-    /// first; otherwise personal entries precede shared entries. This never uses
-    /// wrong-form or homophone matching to infer what the speaker intended.
+    /// All legacy tiers participate. Terms this utterance mentions rank first:
+    /// spelled out, said in a recorded misheard form, or with the same reading
+    /// (see `pronunciationHints`). Otherwise personal entries precede shared
+    /// entries. Ranking only orders references; it never edits the transcript.
     ///
     /// Limits bound the vocabulary's contribution to the on-device model's small
     /// context window. Oversized entries stay saved but are skipped, not truncated.
@@ -70,8 +71,8 @@ final class DojoCorrectionTable {
         maxTermCharacters: Int = 64
     ) -> [String] {
         guard maxTerms > 0, maxCharacters > 0, maxTermCharacters > 0 else { return [] }
-        let personalKeys = Set(_personal.map(Self.dedupKey))
-        let merged = _personal + _shared.filter { !personalKeys.contains(Self.dedupKey($0)) }
+        let merged = mergedEntries
+        let heard = Set(pronunciationHints(for: transcript, maxHints: 16).map(\.term))
         var seen = Set<String>()
         var mentioned: [String] = []
         var remaining: [String] = []
@@ -82,7 +83,7 @@ final class DojoCorrectionTable {
             let term = entry.correct.trimmingCharacters(in: .whitespacesAndNewlines)
             guard !term.isEmpty, term.count <= maxTermCharacters,
                   seen.insert(term).inserted else { continue }
-            if transcript.range(of: term, options: .caseInsensitive) != nil {
+            if heard.contains(term) || transcript.range(of: term, options: .caseInsensitive) != nil {
                 mentioned.append(term)
             } else {
                 remaining.append(term)
@@ -99,6 +100,21 @@ final class DojoCorrectionTable {
             usedCharacters += cost
         }
         return selected
+    }
+
+    /// Spans in the transcript that were previously misheard as, or sound the
+    /// same as, a Han vocabulary term. Reference only; the transcript is unchanged.
+    func pronunciationHints(for transcript: String, maxHints: Int = 8) -> [VocabularyPhonetics.Hint] {
+        guard !transcript.isEmpty else { return [] }
+        let pairs = mergedEntries
+            .filter { !$0.wrong.contains("{num}") && !$0.correct.contains("{num}") }
+            .map { (wrong: $0.wrong, correct: $0.correct) }
+        return VocabularyPhonetics.hints(in: transcript, entries: pairs, maxHints: maxHints)
+    }
+
+    private var mergedEntries: [Entry] {
+        let personalKeys = Set(_personal.map(Self.dedupKey))
+        return _personal + _shared.filter { !personalKeys.contains(Self.dedupKey($0)) }
     }
 
     /// Keep personal overrides of an existing shared mishearing, even though the
