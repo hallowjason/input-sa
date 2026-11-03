@@ -1187,7 +1187,9 @@ final class InputController: NSObject {
                 case .success(let polished):
                     // Vocabulary is AI reference context only; no global term replacement.
                     // Keep the deterministic number formatter after polishing.
-                    let final = TranscriptNumberFormatter.format(polished)
+                    // The model occasionally answers in Simplified Chinese; transcripts
+                    // already pass through the same s2twp conversion, so apply it here too.
+                    let final = TranscriptNumberFormatter.format(OpenCCConverter.shared.convertIfSimplified(polished))
                     let newlines = final.filter { $0 == "\n" }.count
                     self.debugLog("polish OK (\(transcript.count) → \(final.count) chars, \(newlines) newlines)")
                     self.completeDictation(text: final, aiText: polished, token: token)

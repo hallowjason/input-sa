@@ -48,8 +48,11 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         isRecording = false
         stopTimers()
         recorder?.stop(); recorder = nil
-        partialRequest = nil   // detached for the same reason as in stopAndTranscribeDetailed
-        finalRequest?.cancel(); finalRequest = nil
+        // Detach both, as in stopAndTranscribeDetailed: cancelling the active decode
+        // kills the server, so pressing again mid-decode cost a ~13 s model reload.
+        // The new sessionID makes the old result's callback a no-op.
+        partialRequest = nil
+        finalRequest = nil
         let completion = pendingCompletion; pendingCompletion = nil
         completion?(.failure(URLError(.cancelled)))
     }

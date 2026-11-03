@@ -58,6 +58,17 @@ final class OpenCCConverter {
         return text
     }
 
+    /// Convert only text that is evidently Simplified. Running s2twp over text
+    /// that is already Traditional rewrites valid characters (表→錶, 只→隻,
+    /// 了愿→了願), so a few changed characters are left alone: Simplified prose
+    /// changes about a third of its Han characters, Traditional prose a handful.
+    func convertIfSimplified(_ text: String) -> String {
+        let han = text.filter { $0.unicodeScalars.allSatisfy { $0.properties.isIdeographic } }
+        let changed = han.filter { convert(String($0)) != String($0) }.count
+        guard changed >= 3, Double(changed) >= Double(han.count) * 0.15 else { return text }
+        return convert(text)
+    }
+
     /// Greedy longest-match scan over Characters for a single stage.
     private static func applyStage(_ input: String, stage: Stage) -> String {
         guard !stage.map.isEmpty else { return input }
