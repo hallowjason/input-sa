@@ -81,5 +81,28 @@ final class WhisperAudio {
         return try WhisperWAV.encode(pcm: bytes)
     }
 
+    /// Bytes of 16 kHz Int16 PCM recorded so far.
+    var pcmCount: Int { lock.lock(); defer { lock.unlock() }; return pcm.count }
+
+    /// Raw PCM from `start` (a byte offset) to the end, for finding cut points.
+    func pcmSlice(from start: Int) -> Data {
+        lock.lock(); defer { lock.unlock() }
+        return Data(pcm[min(max(0, start), pcm.count)...])
+    }
+
+    /// One piece of the recording as WAV. Pieces shorter than `minimumSeconds`
+    /// are padded with silence: whisper.cpp skips audio under one second.
+    func snapshot(from start: Int, to end: Int? = nil, tailSeconds: Int? = nil,
+                  minimumSeconds: Double = 1.1) throws -> Data {
+        lock.lock(); let tooLong = overflow
+        let upper = min(end ?? pcm.count, pcm.count)
+        var bytes = Data(pcm[min(max(0, start), upper)..<upper]); lock.unlock()
+        guard !tooLong else { throw WhisperError("單段錄音超過 30 分鐘，請分段口述；未輸出截斷文字。") }
+        if let seconds = tailSeconds { bytes = WhisperWAV.tail(bytes, seconds: seconds) }
+        let minimum = Int(minimumSeconds * 32000) & ~1
+        if bytes.count < minimum { bytes.append(Data(count: minimum - bytes.count)) }
+        return try WhisperWAV.encode(pcm: bytes)
+    }
+
     deinit { stop() }
 }

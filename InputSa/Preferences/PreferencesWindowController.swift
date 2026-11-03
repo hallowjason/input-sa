@@ -40,6 +40,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate,
     var polishStatusCaption: NSTextField!
     var polishStatusDot: StatusDotView!
     var muteWhileRecordingSwitch: NSSwitch!
+    var liveSegmentsSwitch: NSSwitch!
     var cleanupStylePicker: NSPopUpButton!
     var voiceProviderChoices: SoftChoiceGrid!
     var polishProviderChoices: SoftChoiceGrid!

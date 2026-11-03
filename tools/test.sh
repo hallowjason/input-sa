@@ -29,6 +29,8 @@ run_test dictation tests/DictationSessionTests.swift InputSa/InputMethod/Dictati
 run_test protocol tests/VoiceServiceProtocolTests.swift InputSa/AIServices/VoiceServiceProtocol.swift
 run_test history tests/TranscriptHistoryTests.swift InputSa/AIServices/TranscriptHistoryStore.swift
 run_test opencc tests/OpenCCConverterTests.swift InputSa/AIServices/OpenCCConverter.swift
+run_test segmenter tests/SpeechSegmenterTests.swift InputSa/AIServices/SpeechSegmenter.swift
+run_test segmented-polish tests/SegmentedPolishTests.swift InputSa/AIServices/LiveDictationPipeline.swift InputSa/AIServices/SpeechSegmenter.swift
 run_test numbers tests/NumberFormatterTests.swift InputSa/AIServices/TranscriptNumberFormatter.swift
 run_test selection tests/SelectionTranslateTests.swift InputSa/AIServices/SelectionTranslateDirection.swift
 run_test whisper-model tests/WhisperModelTests.swift InputSa/AIServices/ModelCatalog.swift InputSa/AIServices/WhisperAudio.swift
@@ -37,4 +39,4 @@ run_test speech-hints tests/SpeechRecognitionHintTests.swift InputSa/AIServices/
 run_test cli-text tests/CLITextServiceTests.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
 bash -n build.sh install.sh package-release.sh tools/sign-app.sh tools/prepare-whisper-runtime.sh tools/prepare-whisper-model.sh
 git diff --check
-echo "All 15 local test suites and script syntax checks passed."
+echo "All 17 local test suites and script syntax checks passed."

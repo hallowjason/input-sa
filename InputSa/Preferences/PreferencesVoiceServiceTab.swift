@@ -61,6 +61,10 @@ extension PreferencesWindowController {
         muteWhileRecordingSwitch.state = PreferencesWindowController.muteWhileRecording ? .on : .off
         muteWhileRecordingSwitch.target = self
         muteWhileRecordingSwitch.action = #selector(muteWhileRecordingChanged)
+        liveSegmentsSwitch = NSSwitch()
+        liveSegmentsSwitch.state = WhisperVoiceService.liveSegmentsEnabled ? .on : .off
+        liveSegmentsSwitch.target = self
+        liveSegmentsSwitch.action = #selector(liveSegmentsChanged)
         let modelButton = DesignTokens.pushButton(title: "管理模型…", target: self,
                                                   action: #selector(openWhisperModelManager))
 
@@ -70,6 +74,10 @@ extension PreferencesWindowController {
             googleSection,
             DesignTokens.hairline(),
             DesignTokens.row(title: "Whisper 本地模型", subtitle: "約 1.6 GB · Apple Silicon／macOS 14 以上", control: modelButton),
+            DesignTokens.hairline(),
+            DesignTokens.row(title: "邊講邊處理",
+                             subtitle: "Whisper 長段口述時，每段停頓後先辨識、先整理，放開按鍵只剩最後一段",
+                             control: liveSegmentsSwitch),
             DesignTokens.hairline(),
             DesignTokens.row(title: "錄音時靜音喇叭",
                              subtitle: "按住錄音時暫時靜音系統喇叭，避免外放聲音被錄進去",
@@ -267,6 +275,10 @@ extension PreferencesWindowController {
 
     @objc private func polishPopupChanged(_ sender: NSPopUpButton) {
         polishProviderChanged(sender.indexOfSelectedItem)
+    }
+
+    @objc private func liveSegmentsChanged() {
+        WhisperVoiceService.liveSegmentsEnabled = (liveSegmentsSwitch.state == .on)
     }
 
     @objc private func muteWhileRecordingChanged() {

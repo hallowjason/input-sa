@@ -24,6 +24,11 @@ final class InputController: NSObject {
     private var dictationStyle: DictationCleanupStyle = .light
     private var dictationPolishProvider: APIKeyStore.PolishProvider = .gemini
     private var dictationPolishRequest: CLITextRequest?
+    /// Live segments: pieces polished while the speaker is still talking.
+    private var livePolish = SegmentedPolish()
+    private var livePolishRequests: [CLITextRequest] = []
+    /// Number of pieces to wait for once the key is up; 0 when not segmented.
+    private var livePieceCount = 0
     private var manualPolishRequest: CLITextRequest?
     private var manualPolishToken: UUID?
     private var dictationIsVocabulary = false
@@ -192,6 +197,7 @@ final class InputController: NSObject {
     private func refreshVoiceServiceForRecording() {
         guard currentVoiceProvider != APIKeyStore.shared.voiceProvider else { return }
         voiceService.onPartialText = nil
+        voiceService.onSegmentText = nil
         voiceService.onLevelUpdate = nil
         currentVoiceProvider = APIKeyStore.shared.voiceProvider
         switch APIKeyStore.shared.voiceProvider {
@@ -629,6 +635,14 @@ final class InputController: NSObject {
                 self.dictationHUD.setText(partial, provisional: true)
             }
         }
+        resetLivePolish()
+        voiceService.onSegmentText = { [weak self] index, text in
+            DispatchQueue.main.async {
+                guard let self = self, !correction, self.dictationSession?.id == token,
+                      self.dictationSession?.isActive == true else { return }
+                self.startSegmentPolish(index: index, text: text, token: token)
+            }
+        }
         voiceService.startRecording()
         if correction {
             voiceHUD.show(state: .recording, near: getCursorRect(), on: NSScreen.main)
@@ -819,6 +833,7 @@ final class InputController: NSObject {
                 self.translationHUD.setStatus("暫時字幕 · 再按一下結束錄音")
             }
         }
+        voiceService.onSegmentText = nil  // translation recognises its pieces but polishes as a whole
         if UserDefaults.standard.bool(forKey: "com.inputsa.muteWhileRecording") {
             SystemAudioMute.shared.beginMute()
         }
@@ -999,8 +1014,10 @@ final class InputController: NSObject {
         dictationSession?.cancel(token: token)
         dictationPolishRequest?.cancel()
         dictationPolishRequest = nil
+        resetLivePolish()
         voiceService.cancelRecording()
         voiceService.onPartialText = nil
+        voiceService.onSegmentText = nil
         recordingStartTime = nil
         recordingTargetElement = nil
         SystemAudioMute.shared.endMute()
@@ -1162,6 +1179,18 @@ final class InputController: NSObject {
             return
         }
         let providerTag = provider.displayName
+        if let segments = dictationSession?.snapshot?.segments, segments.count > 1 {
+            // Earlier pieces were polished while recording; start whatever is
+            // missing (normally just the tail) and join them when all are back.
+            livePieceCount = segments.count
+            for (index, text) in segments.enumerated() { startSegmentPolish(index: index, text: text, token: token) }
+            dictationHUD.setStatus("\(providerTag) 整理最後一段 · \(dictationStyle.title)")
+            debugLog("polish started (\(providerTag), live, \(segments.count) pieces, \(transcript.count) chars)")
+            finishLivePolishIfReady(token: token)
+            return
+        }
+        // Recognised in one pass (short, or a piece failed): drop any piece work.
+        resetLivePolish()
         dictationHUD.setStatus("\(providerTag) 整理中 · \(dictationStyle.title)")
         debugLog("polish started (\(providerTag), \(transcript.count) chars)")
         dictationPolishRequest = dispatchPolish(
@@ -1204,6 +1233,48 @@ final class InputController: NSObject {
                 }
             }
         }
+    }
+
+    private func resetLivePolish() {
+        livePolishRequests.forEach { $0.cancel() }
+        livePolishRequests = []
+        livePolish = SegmentedPolish()
+        livePieceCount = 0
+    }
+
+    /// Polish one recognised piece as soon as it arrives. Pieces skip polishing
+    /// in the cases where the whole dictation would (verbatim style, no Gemini
+    /// key); `runAIPolish` handles those before it ever waits for pieces.
+    private func startSegmentPolish(index: Int, text: String, token: UUID) {
+        let provider = dictationPolishProvider
+        guard dictationSession?.id == token, dictationStyle != .verbatim,
+              !(provider == .gemini && APIKeyStore.shared.geminiKey.isEmpty),
+              livePolish.start(index: index, source: text) else { return }
+        guard !text.isEmpty else { livePolish.finish(index: index, polished: nil); finishLivePolishIfReady(token: token); return }
+        let began = Date()
+        let context = provider == .apple ? nil : (livePolish.context(before: index) ?? priorContextForPolish())
+        let request = dispatchPolish(text: text, mode: dictationMode, provider: provider, priorContext: context) { [weak self] result in
+            DispatchQueue.main.async {
+                guard let self = self, self.dictationSession?.id == token else { return }
+                let polished = try? result.get()
+                self.livePolish.finish(index: index, polished: polished.map(OpenCCConverter.shared.convertIfSimplified))
+                self.debugLog("live piece \(index): polish \(polished == nil ? "FAILED" : "OK") in \(Int(Date().timeIntervalSince(began) * 1000)) ms (\(text.count) chars)")
+                self.finishLivePolishIfReady(token: token)
+            }
+        }
+        if let request = request { livePolishRequests.append(request) }
+    }
+
+    private func finishLivePolishIfReady(token: UUID) {
+        guard livePieceCount > 0, dictationSession?.id == token, dictationSession?.phase == .polishing,
+              let output = livePolish.output(count: livePieceCount) else { return }
+        let count = livePieceCount
+        livePolishRequests = []
+        livePieceCount = 0
+        let final = TranscriptNumberFormatter.format(output.text)
+        debugLog("polish OK (live, \(count) pieces → \(final.count) chars\(output.anyFailed ? ", some kept as recognised" : ""))")
+        completeDictation(text: final, aiText: output.polishedText.isEmpty ? nil : output.polishedText,
+                          fallbackReason: output.anyFailed ? "部分段落 AI 整理失敗，已保留該段辨識原文" : nil, token: token)
     }
 
     /// HUD line for streaming partials — the label plus the tail of what has

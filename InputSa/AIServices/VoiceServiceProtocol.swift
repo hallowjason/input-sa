@@ -6,6 +6,9 @@ struct VoiceTranscriptionSnapshot: Equatable {
     let rawText: String
     let normalizedText: String
     let engine: String
+    /// Normalized text of each piece when the recording was recognised piece by
+    /// piece (live segments); empty when it was recognised in one pass.
+    var segments: [String] = []
 }
 
 /// Common interface for voice transcription providers.
@@ -24,10 +27,18 @@ protocol VoiceServiceProtocol: AnyObject {
     var onLevelUpdate: ((Float) -> Void)? { get set }
     /// Provisional text only. Never use a partial result as the final transcript.
     var onPartialText: ((String) -> Void)? { get set }
+    /// A finished piece of a recording still in progress: (piece index, its
+    /// normalized text). Lets the caller polish it before the key is released.
+    var onSegmentText: ((Int, String) -> Void)? { get set }
 }
 
 extension VoiceServiceProtocol {
     var onPartialText: ((String) -> Void)? {
+        get { nil }
+        set { }
+    }
+
+    var onSegmentText: ((Int, String) -> Void)? {
         get { nil }
         set { }
     }
