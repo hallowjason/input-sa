@@ -1425,10 +1425,58 @@ final class InputController: NSObject {
         livePieceCount = 0
         let final = TranscriptNumberFormatter.format(output.text)
         debugLog("polish OK (live, \(count) pieces → \(final.count) chars\(output.anyFailed ? ", some kept as recognised" : ""))")
-        completeDictation(text: final, aiText: output.polishedText.isEmpty ? nil : output.polishedText,
-                          fallbackReason: output.anyFailed ? (failure ?? "部分段落 AI 整理失敗，已保留該段辨識原文")
-                              : fallbackNote.map(Self.fallbackNotice), token: token)
+        let finish: (String) -> Void = { [weak self] text in
+            self?.completeDictation(text: text, aiText: output.polishedText.isEmpty ? nil : output.polishedText,
+                                    fallbackReason: output.anyFailed ? (failure ?? "部分段落 AI 整理失敗，已保留該段辨識原文")
+                                        : fallbackNote.map(Self.fallbackNotice), token: token)
+        }
+        // Pieces join without line breaks; one more pass applies the user's
+        // punctuation and paragraph habits. Words must come back unchanged.
+        let provider = dictationPolishProvider
+        let examples: [HabitExample] = !output.anyFailed && fallbackNote == nil
+            && (provider == .claude || provider == .codex) && HabitExamples.isEnabled()
+            ? HabitExamples.select(from: HabitExampleStore.shared.all, appBundleID: dictationSession?.appID,
+                                   style: habitStyleKey, budget: .standard)
+            : []
+        guard HabitExamples.needsLayout(final, examples: examples) else { return finish(final) }
+        let began = Date()
+        var settled = false
+        let settle: (String?, String) -> Void = { [weak self] laidOut, note in
+            guard !settled else { return }
+            settled = true
+            guard let self = self, self.dictationSession?.id == token, self.dictationSession?.phase == .polishing else { return }
+            self.livePolishRequests = []
+            let ms = Int(Date().timeIntervalSince(began) * 1000)
+            if let laidOut = laidOut {
+                let newlines = laidOut.filter { $0 == "\n" }.count
+                self.debugLog("habit layout OK in \(ms) ms (\(final.count) → \(laidOut.count) chars, \(newlines) newlines)")
+            } else {
+                self.debugLog("habit layout not used (\(note), \(ms) ms)")
+            }
+            finish(laidOut ?? final)
+        }
+        let request = CLITextService.shared.layout(text: final, examples: examples, provider: provider) { result in
+            DispatchQueue.main.async {
+                switch result {
+                case .success(let text):
+                    let laidOut = text.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if HabitExamples.layoutKeepsWords(original: final, laidOut: laidOut) { settle(laidOut, "") }
+                    else { settle(nil, "words changed") }
+                case .failure:
+                    settle(nil, "request failed")
+                }
+            }
+        }
+        if let request = request { livePolishRequests.append(request) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.habitLayoutTimeout) { [weak self] in
+            guard !settled else { return }
+            self?.livePolishRequests.forEach { $0.cancel() }
+            settle(nil, "timeout")
+        }
     }
+
+    /// The layout pass delays the paste; past this the joined text goes out as is.
+    private static let habitLayoutTimeout: TimeInterval = 8
 
     /// HUD line for streaming partials — the label plus the tail of what has
     /// arrived so far, kept short enough for the single-line status label.

@@ -47,6 +47,14 @@ final class CLITextService {
             provider: provider, completion: { completion($0.map(TranscriptionMode.extractPolished)) })
     }
 
+    /// Punctuation and line breaks only, after live pieces are joined.
+    @discardableResult
+    func layout(text: String, examples: [HabitExample], provider: APIKeyStore.PolishProvider,
+                completion: @escaping (Result<String, Error>) -> Void) -> CLITextRequest? {
+        run(prompt: HabitExamples.layoutPrompt(text: text, examples: examples),
+            provider: provider, completion: { completion($0.map(TranscriptionMode.extractPolished)) })
+    }
+
     @discardableResult
     func checkConnection(provider: APIKeyStore.PolishProvider,
                          completion: @escaping (Result<String, Error>) -> Void) -> CLITextRequest? {

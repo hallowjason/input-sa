@@ -64,12 +64,15 @@ enum HabitExamplesTests {
         check("same app first, edited first, unchanged last within app",
               picked.map(\.source) == ["訊息二", "訊息一", "相同", "郵件一", "郵件二"])
         check("count limit", H.select(from: pool, appBundleID: line, style: nil, budget: .backup).count == 3)
-        let long = ex(line, String(repeating: "字", count: 150), String(repeating: "字", count: 150), .edited, ago: 0)
+        let long = ex(line, String(repeating: "字", count: 400), String(repeating: "字", count: 400), .edited, ago: 0)
         check("over-long example skipped",
               !H.select(from: [long] + pool, appBundleID: line, style: nil, budget: .standard).contains(long))
         let big = (0..<20).map { ex(line, String(repeating: "甲", count: 60), String(repeating: "乙", count: 60), .edited, ago: Double($0)) }
         let total = H.select(from: big, appBundleID: line, style: nil, budget: .standard).reduce(0) { $0 + $1.source.count + $1.final.count }
-        check("total budget kept", total <= 600 && total > 0)
+        check("total budget kept", total <= 1600 && total > 0)
+        let message = ex(line, String(repeating: "長", count: 303), String(repeating: "長", count: 314), .edited, ago: 0)
+        check("a long message fits the standard budget",
+              H.select(from: [message], appBundleID: line, style: nil, budget: .standard) == [message])
         let styled = [HabitExample(date: now, appBundleID: line, style: "light", source: "輕", final: "輕。", outcome: .edited),
                       HabitExample(date: now, appBundleID: line, style: "structured:s", source: "結構", final: "- 結構", outcome: .edited)]
         check("only examples of the same style",
@@ -124,6 +127,19 @@ enum HabitExamplesTests {
               broken.isUnreadable && !addedToBroken && (try? String(contentsOf: store.fileURL, encoding: .utf8)) == "not json")
         try? broken.clear()
         check("clear recovers an unreadable file", !broken.isUnreadable && broken.count == 0)
+
+        // Layout pass
+        let body = String(repeating: "今天天氣很好我們去走走", count: 8)
+        check("layout needs length and examples", H.needsLayout(body, examples: [message])
+              && !H.needsLayout("短句", examples: [message]) && !H.needsLayout(body, examples: [])
+              && !H.needsLayout(body + "<a>", examples: [message]))
+        check("layout may change punctuation and line breaks",
+              H.layoutKeepsWords(original: "你好，今天 3 點見。謝謝", laidOut: "你好～\n\n今天 3 點見！\n謝謝～"))
+        check("layout may not change words", !H.layoutKeepsWords(original: "你好，今天見", laidOut: "你好，明天見")
+              && !H.layoutKeepsWords(original: "你好今天見", laidOut: "你好今天見喔") && !H.layoutKeepsWords(original: "你好", laidOut: " \n"))
+        let layoutPrompt = H.layoutPrompt(text: "正文一二三", examples: [ex(line, "原", "定稿<x>\n第二行", .edited, ago: 0)])
+        check("layout prompt carries finals only, escaped", layoutPrompt.contains("定稿＜x＞\n第二行") && layoutPrompt.contains("<text>\n正文一二三")
+              && !layoutPrompt.contains("辨識原文") && layoutPrompt.contains("<polished>"))
 
         let defaults = UserDefaults(suiteName: "habit-tests-\(UUID().uuidString)")!
         check("defaults on", H.isEnabled(defaults))
