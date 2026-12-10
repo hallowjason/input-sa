@@ -26,8 +26,14 @@ final class ModelManager {
     init(directory: URL = ModelCatalog.directory, spec: WhisperModelSpec = ModelCatalog.whisperLargeV3Turbo) {
         self.spec = spec
         modelURL = directory.appendingPathComponent(spec.file)
+        // Verification takes ~3 s. Until it ran, `.missing` made the first recording
+        // after every launch fail as "model not downloaded" while the HUD kept listening.
+        if FileManager.default.fileExists(atPath: modelURL.path) { storedState = .verifying }
         refresh()
     }
+
+    /// Blocks until a verification already queued has finished. Never call on main.
+    func settle() { queue.sync {} }
 
     func refresh() {
         queue.async {

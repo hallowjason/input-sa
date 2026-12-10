@@ -16,6 +16,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var terminationSignal: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        _ = ModelManager.shared   // start model verification now, not at the first recording
         // The installer sends SIGTERM only to this exact app. Route it through
         // normal termination so history drains and the owned Whisper child exits.
         signal(SIGTERM, SIG_IGN)

@@ -33,7 +33,18 @@ final class WhisperAudio {
     var duration: Double { lock.lock(); defer { lock.unlock() }; return Double(pcm.count) / 32000 }
     var level: Float { lock.lock(); defer { lock.unlock() }; return amplitude }
 
+    /// Set by the app; a no-op in tests that compile this file on its own.
+    static var log: (String) -> Void = { _ in }
+    private var buffers = 0
+    private var loudest: Float = 0
+    private var running = false
+
     func start() throws {
+        try installTapAndStart()
+        running = true
+    }
+
+    private func installTapAndStart() throws {
         let input = engine.inputNode
         let sourceFormat = input.inputFormat(forBus: 0)
         guard sourceFormat.sampleRate > 0, sourceFormat.channelCount > 0 else { throw WhisperError("沒有可用的麥克風輸入裝置。") }
@@ -62,14 +73,22 @@ final class WhisperAudio {
             self.lock.lock()
             if self.pcm.count + bytes.count <= 32000 * 30 * 60 { self.pcm.append(bytes) }
             else { self.overflow = true }
+            self.buffers += 1
+            self.loudest = max(self.loudest, Float(peak) / 32768)
             self.amplitude = max(Float(peak) / 32768, self.amplitude * 0.75)
             self.lock.unlock()
         }
         tapInstalled = true
         do { try engine.start() } catch { stop(); throw error }
+        Self.log("microphone: capture started (\(Int(sourceFormat.sampleRate)) Hz, \(sourceFormat.channelCount) ch)")
     }
 
     func stop() {
+        if running {
+            lock.lock(); let count = buffers; let peak = loudest; lock.unlock()
+            Self.log("microphone: capture stopped (\(count) buffers, peak \(peak))")
+        }
+        running = false
         engine.stop()
         if tapInstalled { engine.inputNode.removeTap(onBus: 0); tapInstalled = false }
     }

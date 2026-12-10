@@ -54,11 +54,13 @@ final class WhisperVoiceService: VoiceServiceProtocol {
         lastCaption = ""
         liveSegments = Self.liveSegmentsEnabled
         guard WhisperRuntime.isSupported else { startError = WhisperError(WhisperRuntime.unavailabilityReason!); return }
-        guard ModelManager.shared.isReady else { startError = WhisperError("Whisper 模型尚未下載或仍在驗證，請至偏好設定完成模型準備。"); return }
+        // Still verifying is fine: record now, the runtime waits for the verdict before decoding.
+        guard ModelManager.shared.isReady || ModelManager.shared.state == .verifying else { startError = WhisperError("Whisper 模型尚未下載或仍在驗證，請至偏好設定完成模型準備。"); return }
         guard WhisperRuntime.runtimeInstalled else { startError = WhisperError("App 未附 Whisper 引擎，請重新安裝完整版本。"); return }
         guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
             startError = WhisperError("麥克風尚未授權，請在系統設定開啟 Input-sa 麥克風權限。"); return
         }
+        WhisperAudio.log = inputSaLog
         let audio = WhisperAudio()
         do { try audio.start() } catch { startError = error; return }
         recorder = audio

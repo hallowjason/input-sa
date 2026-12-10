@@ -126,6 +126,7 @@ final class WhisperRuntime {
               FileManager.default.isExecutableFile(atPath: binary.path) else {
             throw WhisperError("Whisper 引擎未隨 App 安裝，請重新安裝完整版本。")
         }
+        if modelOverride == nil { ModelManager.shared.settle() }
         guard let model = modelOverride ?? ModelManager.shared.readyModelURL else {
             throw WhisperError("請先在偏好設定下載並驗證 Whisper 模型。")
         }
