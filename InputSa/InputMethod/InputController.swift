@@ -674,6 +674,8 @@ final class InputController: NSObject {
                       self.dictationSession?.phase == .transcribing else { return }
                 switch result {
                 case .failure(let err):
+                    // Without this line a failed recognition left no trace after "key-up".
+                    self.debugLog("transcription FAILED (peak \(peak)): \(err.localizedDescription)")
                     self.cancelDictation(token: token)
                     self.flashHUDMessage(peak < 0.02 ? "麥克風幾乎沒有收到聲音，請檢查輸入裝置" : "轉錄失敗：\(err.localizedDescription)")
                 case .success(let snapshot):
@@ -867,6 +869,7 @@ final class InputController: NSObject {
                       self.translationSession?.phase == .transcribing else { return }
                 switch result {
                 case .failure(let error):
+                    self.debugLog("translation transcription FAILED (peak \(peak)): \(error.localizedDescription)")
                     let message = peak < 0.02
                         ? "麥克風幾乎沒有收到聲音，請檢查輸入裝置。"
                         : "轉錄失敗：\(error.localizedDescription)"

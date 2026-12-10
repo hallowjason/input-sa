@@ -158,9 +158,13 @@ final class CLITextService {
                 }
             }
             let system = "/Library/Application Support/ClaudeCode/"
+            // System policy paths stay presence-only. The per-user remote
+            // settings cache is the one exception: the CLI may leave an empty
+            // `{}` there with no policy, so only that exact shape is allowed.
             return permitsUnmanagedCodex(paths: [system + "managed-settings.json", system + "managed-settings.d",
-                system + "managed-mcp.json", FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".claude/remote-settings.json").path],
-                managedPreferencePresent: false)
+                system + "managed-mcp.json"], managedPreferencePresent: false)
+                && permitsEmptyRemoteSettings(path: FileManager.default.homeDirectoryForCurrentUser
+                    .appendingPathComponent(".claude/remote-settings.json").path)
         }
         guard provider == .codex else { return false }
         let managedKeys = ["config_toml_base64", "requirements_toml_base64"]
@@ -179,6 +183,26 @@ final class CLITextService {
             if lstat(path, &attributes) == 0 || errno != ENOENT { return false }
         }
         return true
+    }
+
+    static let remoteSettingsByteLimit = 1024
+
+    /// Absent, or a small regular file holding exactly an empty JSON object.
+    /// Everything else (symlink, directory, FIFO, unreadable, oversized,
+    /// malformed, non-object, any key) fails closed. Checks and reads one
+    /// descriptor so the inspected file is the parsed file; returns only a Bool
+    /// and never logs or surfaces the contents.
+    static func permitsEmptyRemoteSettings(path: String) -> Bool {
+        let descriptor = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        if descriptor < 0 { return errno == ENOENT }
+        let handle = FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+        var attributes = stat()
+        guard fstat(descriptor, &attributes) == 0, (attributes.st_mode & S_IFMT) == S_IFREG,
+              attributes.st_size > 0, attributes.st_size <= remoteSettingsByteLimit,
+              let data = try? handle.read(upToCount: remoteSettingsByteLimit + 1),
+              data.count <= remoteSettingsByteLimit,
+              let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { return false }
+        return object.isEmpty
     }
 
     /// account/read (refreshToken=false) contains plan metadata, not tokens.

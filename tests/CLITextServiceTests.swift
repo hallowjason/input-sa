@@ -155,6 +155,33 @@ struct CLITextServiceTests {
             && !CLITextService.permitsUnmanagedCodex(paths: [], managedPreferencePresent: true), "system files and managed preferences fail closed")
         try check(!CLITextService.permitsUnmanagedCodex(paths: [echo.appendingPathComponent("not-a-directory").path], managedPreferencePresent: false),
                   "configuration inspection errors are not mistaken for absence")
+        func remoteSettings(_ body: String) throws -> String {
+            let url = root.appendingPathComponent("remote-" + UUID().uuidString + ".json")
+            try Data(body.utf8).write(to: url)
+            return url.path
+        }
+        let emptyRemote = try remoteSettings("{}")
+        try check(CLITextService.permitsEmptyRemoteSettings(path: root.appendingPathComponent("absent-remote").path)
+            && CLITextService.permitsEmptyRemoteSettings(path: emptyRemote)
+            && CLITextService.permitsEmptyRemoteSettings(path: try remoteSettings(" { }\n")),
+                  "absent or empty-object remote settings carry no policy")
+        for body in ["{\"synthetic\":true}", "{\"permissions\":{}}", "not json", "[]", "null", ""] {
+            try check(!CLITextService.permitsEmptyRemoteSettings(path: try remoteSettings(body)),
+                      "remote settings with keys, malformed or non-object content fail closed")
+        }
+        try check(!CLITextService.permitsEmptyRemoteSettings(path: try remoteSettings("{}" + String(repeating: " ", count: 2048))),
+                  "oversized remote settings fail closed even when they parse as empty")
+        let remoteLink = root.appendingPathComponent("remote-link.json")
+        try FileManager.default.createSymbolicLink(atPath: remoteLink.path, withDestinationPath: emptyRemote)
+        try check(!CLITextService.permitsEmptyRemoteSettings(path: remoteLink.path), "symlinked remote settings fail closed")
+        let remoteDirectory = root.appendingPathComponent("remote-dir.json")
+        try FileManager.default.createDirectory(at: remoteDirectory, withIntermediateDirectories: false)
+        try check(!CLITextService.permitsEmptyRemoteSettings(path: remoteDirectory.path), "directory remote settings fail closed")
+        let remoteFIFO = root.appendingPathComponent("remote-fifo.json")
+        try check(mkfifo(remoteFIFO.path, 0o600) == 0 && !CLITextService.permitsEmptyRemoteSettings(path: remoteFIFO.path),
+                  "FIFO remote settings fail closed without blocking")
+        try check(!CLITextService.permitsEmptyRemoteSettings(path: echo.appendingPathComponent("remote-settings.json").path),
+                  "remote settings inspection errors are not mistaken for absence")
         for plan in ["free", "go", "plus", "pro", "prolite", "business", "enterprise", "education", "unknown"] {
             let reply = "{\"id\":2,\"result\":{\"account\":{\"type\":\"chatgpt\",\"planType\":\"\(plan)\"}}}"
             try check(CLITextService.permitsPersonalCodexAccount(reply) == ["free", "go", "plus", "pro", "prolite"].contains(plan),
