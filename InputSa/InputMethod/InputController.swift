@@ -66,6 +66,9 @@ final class InputController: NSObject {
     /// translation / ⌥P / 劃詞問答 deliberately do not.
     private var recentUtterances: [(text: String, at: Date)] = []
     private var priorContextAppID: String?
+    /// Screen context read at key-down for the current dictation (memory only,
+    /// never persisted or logged); cleared when the dictation ends.
+    private var screenContextCapture: ScreenContextCapture?
     /// QA stays busy through transcription and answering; its token rejects
     /// late callbacks after cancellation or a replacement session.
     var qaSessionToken: UUID?
@@ -609,6 +612,10 @@ final class InputController: NSObject {
         peakRecordedLevel = 0
         recordingStartTime = Date()   // unified start for usage-stats duration
         recordingTargetElement = focusedElement()  // snapshot before HUD steals focus
+        // Read in the background; polish uses it only if it arrived in time.
+        // Nothing is read when no cloud polish will use it.
+        let polishUsesScreen = !correction && dictationPolishProvider != .apple && dictationStyle != .verbatim
+        screenContextCapture = polishUsesScreen ? ScreenContextCapture.begin(app: app) : nil
         if dictationPolishProvider == .apple {
             ApplePolishService.shared.prewarm()  // wake the local model while the user speaks
         } else {
@@ -1018,6 +1025,7 @@ final class InputController: NSObject {
         dictationPolishRequest?.cancel()
         dictationPolishRequest = nil
         resetLivePolish()
+        screenContextCapture = nil
         voiceService.cancelRecording()
         voiceService.onPartialText = nil
         voiceService.onSegmentText = nil
@@ -1033,6 +1041,7 @@ final class InputController: NSObject {
         guard dictationSession?.finish(text: text, aiText: aiText, fallbackReason: fallbackReason, token: token) == true else {
             return
         }
+        screenContextCapture = nil
         dictationHUD.setText(text)
         dictationHUD.setStatus("整理完成，放開修飾鍵後送出")
         attemptDictationDelivery()
@@ -1115,6 +1124,7 @@ final class InputController: NSObject {
         mode: TranscriptionMode,
         provider: APIKeyStore.PolishProvider,
         priorContext: String? = nil,
+        screenContext: ScreenContext? = nil,
         onPartial: ((String) -> Void)? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) -> CLITextRequest? {
@@ -1122,17 +1132,18 @@ final class InputController: NSObject {
         case .apple:
             // Apple's on-device 3B is deliberately NOT given prior context: extra
             // prompt length feeds its 詞彙表膨脹幻覺 (short input → invented output).
-            // The local provider drops prior context here.
+            // The local provider drops prior context and screen context here.
             ApplePolishService.shared.enhance(text: text, mode: mode,
                                               onPartial: onPartial, completion: completion)
             return nil
         case .gemini:
             GeminiPolishService.shared.enhance(text: text, mode: mode, priorContext: priorContext,
+                                               screenContext: screenContext,
                                                onPartial: onPartial, completion: completion)
             return nil
         case .codex, .claude:
             return CLITextService.shared.enhance(text: text, mode: mode, provider: provider,
-                priorContext: priorContext, completion: completion)
+                priorContext: priorContext, screenContext: screenContext, completion: completion)
         }
     }
 
@@ -1162,6 +1173,14 @@ final class InputController: NSObject {
             .map { String($0.text.prefix(120)) }
             .joined(separator: "\n")
         return joined.isEmpty ? nil : joined
+    }
+
+    /// Screen context for the cloud polish of the current dictation, if the
+    /// background read finished within its budget. Apple's local model never
+    /// gets it (same prompt-length reason as prior context).
+    private func screenContextForPolish(provider: APIKeyStore.PolishProvider) -> ScreenContext? {
+        guard provider != .apple, let context = screenContextCapture?.context, !context.isEmpty else { return nil }
+        return context
     }
 
     /// AI polish step in the unified pipeline (Gemini cloud or Apple local).
@@ -1196,6 +1215,7 @@ final class InputController: NSObject {
         resetLivePolish()
         dictationHUD.setStatus("\(providerTag) 整理中 · \(dictationStyle.title)")
         debugLog("polish started (\(providerTag), \(transcript.count) chars)")
+        let screenContext = screenContextForPolish(provider: provider)
         dictationPolishRequest = dispatchPolish(
             text: transcript,
             mode: dictationMode,
@@ -1203,6 +1223,7 @@ final class InputController: NSObject {
             // Cloud providers can use prior context (Apple 3B omits it); compute
             // before this utterance is recorded so it never sees itself.
             priorContext: provider == .apple ? nil : priorContextForPolish(),
+            screenContext: screenContext,
             onPartial: { [weak self] partial in
                 DispatchQueue.main.async {
                     guard let self = self, self.dictationSession?.id == token,
@@ -1221,7 +1242,15 @@ final class InputController: NSObject {
                     // Keep the deterministic number formatter after polishing.
                     // The model occasionally answers in Simplified Chinese; transcripts
                     // already pass through the same s2twp conversion, so apply it here too.
-                    let final = TranscriptNumberFormatter.format(OpenCCConverter.shared.convertIfSimplified(polished))
+                    let converted = OpenCCConverter.shared.convertIfSimplified(polished)
+                    if let screenContext = screenContext,
+                       ScreenContext.outputLeaksContext(output: converted, transcript: transcript, context: screenContext) {
+                        self.debugLog("polish output repeated screen text (\(converted.count) chars) — injecting raw transcript")
+                        self.completeDictation(text: transcript, aiText: nil,
+                                               fallbackReason: "AI 整理結果疑似夾帶畫面文字，已保留辨識原文", token: token)
+                        return
+                    }
+                    let final = TranscriptNumberFormatter.format(converted)
                     let newlines = final.filter { $0 == "\n" }.count
                     self.debugLog("polish OK (\(transcript.count) → \(final.count) chars, \(newlines) newlines)")
                     self.completeDictation(text: final, aiText: polished, token: token)
@@ -1256,11 +1285,18 @@ final class InputController: NSObject {
         guard !text.isEmpty else { livePolish.finish(index: index, polished: nil); finishLivePolishIfReady(token: token); return }
         let began = Date()
         let context = provider == .apple ? nil : (livePolish.context(before: index) ?? priorContextForPolish())
-        let request = dispatchPolish(text: text, mode: dictationMode, provider: provider, priorContext: context) { [weak self] result in
+        let screenContext = screenContextForPolish(provider: provider)
+        let request = dispatchPolish(text: text, mode: dictationMode, provider: provider, priorContext: context,
+                                     screenContext: screenContext) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.dictationSession?.id == token else { return }
-                let polished = try? result.get()
-                self.livePolish.finish(index: index, polished: polished.map(OpenCCConverter.shared.convertIfSimplified))
+                var polished = (try? result.get()).map(OpenCCConverter.shared.convertIfSimplified)
+                if let output = polished, let screenContext = screenContext,
+                   ScreenContext.outputLeaksContext(output: output, transcript: text, context: screenContext) {
+                    self.debugLog("live piece \(index): output repeated screen text — kept as recognised")
+                    polished = nil
+                }
+                self.livePolish.finish(index: index, polished: polished)
                 self.debugLog("live piece \(index): polish \(polished == nil ? "FAILED" : "OK") in \(Int(Date().timeIntervalSince(began) * 1000)) ms (\(text.count) chars)")
                 self.finishLivePolishIfReady(token: token)
             }

@@ -147,10 +147,19 @@ extension PreferencesWindowController {
             cliNote,
         ])
 
+        screenContextSwitch = NSSwitch()
+        screenContextSwitch.state = ScreenContextPolicy.isEnabled() ? .on : .off
+        screenContextSwitch.target = self
+        screenContextSwitch.action = #selector(screenContextChanged)
+
         let polishCard = DesignTokens.groupCard([
             polishStatus.row,
             DesignTokens.hairline(),
             DesignTokens.row(title: "整理強度", control: cleanupStyleChoices),
+            DesignTokens.hairline(),
+            DesignTokens.row(title: "參考畫面文字",
+                             subtitle: "錄音時讀取 App、視窗標題與游標附近文字，隨雲端整理送出以拼對人名；不讀密碼欄位與密碼管理器",
+                             control: screenContextSwitch),
             cliConfigurationSection,
             conditionalSection(rows: [   // not conditional, but reuses the hairline wrapper
                 DesignTokens.row(title: "Gemini API Key", subtitle: "翻譯與口頭加詞使用", control: geminiField),
@@ -279,6 +288,10 @@ extension PreferencesWindowController {
 
     @objc private func liveSegmentsChanged() {
         WhisperVoiceService.liveSegmentsEnabled = (liveSegmentsSwitch.state == .on)
+    }
+
+    @objc private func screenContextChanged() {
+        ScreenContextPolicy.setEnabled(screenContextSwitch.state == .on)
     }
 
     @objc private func muteWhileRecordingChanged() {

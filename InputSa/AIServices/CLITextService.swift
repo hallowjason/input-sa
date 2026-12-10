@@ -39,9 +39,9 @@ final class CLITextService {
 
     @discardableResult
     func enhance(text: String, mode: TranscriptionMode, provider: APIKeyStore.PolishProvider,
-                 priorContext: String? = nil,
+                 priorContext: String? = nil, screenContext: ScreenContext? = nil,
                  completion: @escaping (Result<String, Error>) -> Void) -> CLITextRequest? {
-        run(prompt: mode.systemPrompt(transcript: text, priorContext: priorContext),
+        run(prompt: mode.systemPrompt(transcript: text, priorContext: priorContext, screenContext: screenContext),
             provider: provider, completion: completion)
     }
 
