@@ -50,6 +50,23 @@ enum SpeechSegmenter {
         (framePeaks(pcm).max() ?? 0) < 0.02
     }
 
+    /// Lines Whisper invents for breath noise or a keyboard click after the last word.
+    /// A 0.9 s tail came back as "Thank you." and was pasted after a Chinese sentence.
+    private static let inventedLines: Set<String> = [
+        "thankyou", "thankyouforwatching", "thanksforwatching", "thankyouverymuch", "you", "bye", "byebye",
+        "謝謝觀看", "謝謝收看", "感謝觀看", "感謝收看", "謝謝大家觀看", "謝謝大家收看", "多謝您收睇",
+        "請訂閱", "請不吝點贊訂閱轉發打賞支持明鏡與點點欄目",
+    ]
+
+    /// True when one piece of a longer recording is, in full, such a line. Only for
+    /// pieces and the tail: a short recording that is just "Thank you" stays.
+    static func isInventedLine(_ text: String) -> Bool {
+        let key = String(String.UnicodeScalarView(text.lowercased().unicodeScalars.filter {
+            CharacterSet.alphanumerics.contains($0)
+        }))
+        return inventedLines.contains(key) || key.hasPrefix("字幕由") || key.hasPrefix("字幕by")
+    }
+
     /// Peak per 20 ms frame, 0...1. A trailing partial frame is ignored.
     static func framePeaks(_ pcm: Data) -> [Float] {
         let count = pcm.count / 2 / frameSamples

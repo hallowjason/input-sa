@@ -172,7 +172,12 @@ final class WhisperVoiceService: VoiceServiceProtocol {
     private static func piece(from result: Result<String, Error>) -> Piece {
         guard case .success(let raw) = result else { return Piece(failed: true) }
         guard raw.contains(where: { $0.isLetter || $0.isNumber }) else { return Piece(raw: "", normalized: "") }
-        return Piece(raw: raw, normalized: OpenCCConverter.shared.convert(raw))
+        let normalized = OpenCCConverter.shared.convert(raw)
+        if SpeechSegmenter.isInventedLine(normalized) {
+            inputSaLog("live piece dropped: invented line (\(normalized.count) chars)")
+            return Piece(raw: "", normalized: "")
+        }
+        return Piece(raw: raw, normalized: normalized)
     }
 
     private func caption() {
