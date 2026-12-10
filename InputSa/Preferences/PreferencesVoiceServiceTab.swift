@@ -158,7 +158,7 @@ extension PreferencesWindowController {
             DesignTokens.row(title: "整理強度", control: cleanupStyleChoices),
             DesignTokens.hairline(),
             DesignTokens.row(title: "參考畫面文字",
-                             subtitle: "錄音時讀取 App、視窗標題與游標附近文字，隨雲端整理送出以拼對人名；不讀密碼欄位與密碼管理器",
+                             subtitle: "錄音時讀取輸入框與目前視窗的畫面文字，隨雲端整理送出以拼對人名；不讀密碼欄位與密碼管理器",
                              control: screenContextSwitch),
             cliConfigurationSection,
             conditionalSection(rows: [   // not conditional, but reuses the hairline wrapper

@@ -88,6 +88,8 @@ final class InputController: NSObject {
     var peakRecordedLevel: Float = 0
     /// AX element that was focused when recording began — used for injection after API calls complete.
     private var recordingTargetElement: AXUIElement?
+    /// Watches the field after a paste for a small fix to learn (自動加詞).
+    private let vocabularyTracker = VocabularyEditTracker()
     private lazy var polishHUD: NSPanel = makePolishHUD()
     private var polishHUDLabel: NSTextField?
 
@@ -151,10 +153,13 @@ final class InputController: NSObject {
             self?.polishHUD.orderOut(nil)
         }
 
+        vocabularyTracker.onLearned = { [weak self] pairs in self?.learnVocabulary(pairs) }
+
         NSLog("[InputSa] CGEventTap active (voice + polish mode)")
     }
 
     func stop() {
+        vocabularyTracker.stop("shutdown")
         recordingTapGeneration += 1
         shortcutGesture.reset()
         activeRecordingAction = nil
@@ -597,6 +602,7 @@ final class InputController: NSObject {
     @discardableResult
     private func handleVoiceKeyDown(correction: Bool = false) -> Bool {
         guard micReadyOrExplain() else { return false }
+        vocabularyTracker.stop("next dictation")
         refreshVoiceServiceForRecording()
         let app = NSWorkspace.shared.frontmostApplication
         let session = DictationSession(appID: app?.bundleIdentifier, appName: app?.localizedName,
@@ -795,6 +801,7 @@ final class InputController: NSObject {
 
     private func startTranslationRecording() -> Bool {
         guard micReadyOrExplain() else { return false }
+        vocabularyTracker.stop("translation started")
         refreshVoiceServiceForRecording()
         // Capture before presenting a panel. The destination never follows a
         // later foreground app change; language is chosen after source preview.
@@ -1058,7 +1065,15 @@ final class InputController: NSObject {
             modifiersReleased: NSEvent.modifierFlags.intersection(modifiers).isEmpty && !shortcutGesture.hasOwnedKey) else { return }
         let copied = delivery.destination == .clipboard
         if copied { keepInClipboard(delivery.text) }
-        else { finishAndInject(delivery.text) }
+        else {
+            // injectText clears the target, so take it first.
+            let target = recordingTargetElement
+            finishAndInject(delivery.text)
+            if !dictationIsVocabulary {
+                vocabularyTracker.start(element: target, pid: session.processID, bundleID: session.appID,
+                                        injected: delivery.text)
+            }
+        }
         saveDictationHistory(status: copied ? .copied : .sent, finalText: delivery.text)
         UsageStatsStore.shared.record(chars: delivery.text.count, durationMs: session.durationMs)
         // Future prompts get recognition context, never a previous AI invention.
@@ -1275,6 +1290,7 @@ final class InputController: NSObject {
         livePolishRequests = []
         livePolish = SegmentedPolish()
         livePieceCount = 0
+        livePolishFailure = nil
     }
 
     /// Polish one recognised piece as soon as it arrives. Pieces skip polishing
@@ -1294,6 +1310,10 @@ final class InputController: NSObject {
             DispatchQueue.main.async {
                 guard let self = self, self.dictationSession?.id == token else { return }
                 var polished = (try? result.get()).map(OpenCCConverter.shared.convertIfSimplified)
+                if case .failure(let error) = result {
+                    self.livePolishFailure = error.localizedDescription
+                    self.debugLog("live piece \(index): polish error: \(error.localizedDescription)")
+                }
                 if let output = polished, let screenContext = screenContext,
                    ScreenContext.outputLeaksContext(output: output, transcript: text, context: screenContext) {
                     self.debugLog("live piece \(index): output repeated screen text — kept as recognised")
@@ -1307,16 +1327,21 @@ final class InputController: NSObject {
         if let request = request { livePolishRequests.append(request) }
     }
 
+    /// Why the last live piece of this dictation could not be polished; shown instead of a generic notice.
+    private var livePolishFailure: String?
+
     private func finishLivePolishIfReady(token: UUID) {
         guard livePieceCount > 0, dictationSession?.id == token, dictationSession?.phase == .polishing,
               let output = livePolish.output(count: livePieceCount) else { return }
         let count = livePieceCount
+        let failure = livePolishFailure
+        livePolishFailure = nil
         livePolishRequests = []
         livePieceCount = 0
         let final = TranscriptNumberFormatter.format(output.text)
         debugLog("polish OK (live, \(count) pieces → \(final.count) chars\(output.anyFailed ? ", some kept as recognised" : ""))")
         completeDictation(text: final, aiText: output.polishedText.isEmpty ? nil : output.polishedText,
-                          fallbackReason: output.anyFailed ? "部分段落 AI 整理失敗，已保留該段辨識原文" : nil, token: token)
+                          fallbackReason: output.anyFailed ? (failure ?? "部分段落 AI 整理失敗，已保留該段辨識原文") : nil, token: token)
     }
 
     /// HUD line for streaming partials — the label plus the tail of what has
@@ -1332,6 +1357,53 @@ final class InputController: NSObject {
         injectText(text)
         NSSound(named: "Pop")?.play()   // brief audio cue so user knows text was inserted
     }
+
+    /// Saves pairs learned from an edit after dictation as personal entries
+    /// marked "auto-edit", then says so on the HUD. Never silent: if the HUD
+    /// cannot show it (a recording started meanwhile), nothing is saved.
+    /// Removable like any entry in 偏好設定 → 詞庫.
+    private func learnVocabulary(_ pairs: [VocabularyLearning.Pair]) {
+        guard VocabularyEditTracker.isEnabled() else { return }
+        guard !isAnyRecordingActive else {
+            debugLog("auto vocabulary: not saved (recording started)")
+            return
+        }
+        let table = DojoCorrectionTable.shared
+        var entries = table.personalEntries
+        let known = entries + table.sharedEntries
+        let now = Date()
+        let stamp = ISO8601DateFormatter().string(from: now)
+        let today = String(stamp.prefix(10))
+        var learnedToday = entries.filter { $0.isAutoLearned && ($0.addedAt ?? "").hasPrefix(today) }.count
+        var added: [VocabularyLearning.Pair] = []
+        for pair in pairs {
+            // Already known, or the "wrong" side is itself a vocabulary term.
+            guard !known.contains(where: { ($0.wrong == pair.wrong && $0.correct == pair.correct) || $0.correct == pair.wrong })
+            else { continue }
+            guard learnedToday < Self.maxAutoVocabularyPerDay else {
+                debugLog("auto vocabulary: daily limit reached")
+                break
+            }
+            entries.append(.init(wrong: pair.wrong, correct: pair.correct,
+                                 origin: DojoCorrectionTable.Entry.autoEditOrigin, addedAt: stamp))
+            added.append(pair)
+            learnedToday += 1
+        }
+        guard !added.isEmpty else {
+            debugLog("auto vocabulary: nothing new to save")
+            return
+        }
+        guard table.save(entries) else {
+            debugLog("auto vocabulary: save failed")
+            return
+        }
+        debugLog("auto vocabulary: saved \(added.count) entr\(added.count == 1 ? "y" : "ies")")
+        NotificationCenter.default.post(name: DojoCorrectionTable.didChangeNotification, object: nil)
+        flashHUDMessage("已學會：" + added.map { "\($0.wrong) → \($0.correct)" }.joined(separator: "、"), duration: 3)
+    }
+
+    /// Bounds the damage of a misjudged edit pattern.
+    private static let maxAutoVocabularyPerDay = 20
 
     // MARK: - Shared select-and-act helpers
 
@@ -1349,12 +1421,12 @@ final class InputController: NSObject {
     /// Brief non-blocking HUD toast (e.g. "沒有選取文字"), auto-hidden after 1.2 s.
     /// Never shown while a recording is active (it would hijack the live HUD), and
     /// a token guard stops a stale auto-hide from closing a later real HUD.
-    func flashHUDMessage(_ text: String) {
+    func flashHUDMessage(_ text: String, duration: TimeInterval = 1.2) {
         guard !isAnyRecordingActive else { return }
         voiceHUD.show(state: .processing(text), near: getCursorRect(), on: NSScreen.main)
         hudFlashToken += 1
         let token = hudFlashToken
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + duration) { [weak self] in
             guard let self = self, token == self.hudFlashToken,
                   !self.isAnyRecordingActive else { return }
             self.voiceHUD.hide()

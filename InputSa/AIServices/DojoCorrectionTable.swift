@@ -10,18 +10,29 @@ final class DojoCorrectionTable {
         // Legacy storage/API metadata only. Neither field enables replacement.
         let tier: String
         let phonetic: Bool
+        /// Where an entry came from when not typed by the user ("auto-edit":
+        /// learned from an edit after dictation). Absent on older entries and
+        /// never sent to the shared vocabulary.
+        let origin: String?
+        /// ISO 8601 time the entry was added automatically.
+        let addedAt: String?
 
         enum CodingKeys: String, CodingKey {
-            case wrong, correct, tier, phonetic
+            case wrong, correct, tier, phonetic, origin, addedAt
         }
+
+        static let autoEditOrigin = "auto-edit"
 
         // Shared-vocabulary servers still accept "always"/"dojoOnly" on the wire.
         // New entries use compatible metadata without opting into phonetic rules.
-        init(wrong: String, correct: String, tier: String = "always", phonetic: Bool = false) {
+        init(wrong: String, correct: String, tier: String = "always", phonetic: Bool = false,
+             origin: String? = nil, addedAt: String? = nil) {
             self.wrong = wrong
             self.correct = correct
             self.tier = tier
             self.phonetic = phonetic
+            self.origin = origin
+            self.addedAt = addedAt
         }
 
         init(from decoder: Decoder) throws {
@@ -30,8 +41,16 @@ final class DojoCorrectionTable {
             correct = try c.decode(String.self, forKey: .correct)
             tier = try c.decodeIfPresent(String.self, forKey: .tier) ?? "always"
             phonetic = try c.decodeIfPresent(Bool.self, forKey: .phonetic) ?? false
+            origin = try c.decodeIfPresent(String.self, forKey: .origin)
+            addedAt = try c.decodeIfPresent(String.self, forKey: .addedAt)
         }
+
+        var isAutoLearned: Bool { origin == Self.autoEditOrigin }
     }
+
+    /// Posted on the main thread after an automatic addition is saved, so an
+    /// open vocabulary list reloads before the user can edit stale rows.
+    static let didChangeNotification = Notification.Name("com.inputsa.vocabularyDidChange")
 
     // The editor only writes personal entries; shared entries remain a read-only
     // cache. Reference selection merges them without changing either source.

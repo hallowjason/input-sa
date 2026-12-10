@@ -32,6 +32,20 @@ extension PreferencesWindowController {
 
         let listCard = DesignTokens.groupCard([dojoCardList, footer])
 
+        autoVocabularySwitch = NSSwitch()
+        autoVocabularySwitch.state = VocabularyEditTracker.isEnabled() ? .on : .off
+        autoVocabularySwitch.target = self
+        autoVocabularySwitch.action = #selector(autoVocabularyChanged)
+        let learnCard = DesignTokens.groupCard([
+            DesignTokens.row(title: "從修改自動加詞",
+                             subtitle: "貼上後你在同一個輸入框改了某個詞，自動記下「誤辨 → 正確」；標「自動」的詞條可在上方刪除",
+                             control: autoVocabularySwitch),
+        ])
+        // An entry learned while this pane is open must be listed before the
+        // user edits or deletes rows, which index into the cached list.
+        _ = NotificationCenter.default.addObserver(forName: DojoCorrectionTable.didChangeNotification, object: nil,
+                                                   queue: .main) { [weak self] _ in self?.reloadDojoCards() }
+
         let hintLabel = DesignTokens.caption(
             "人名、專有名詞與常用字詞統一放在這裡，不用切換模式。AI 整理時會參考詞庫，" +
             "不再用同音規則強制替換；未使用 AI 時保留辨識文字。詞多時優先參考與本句相關的詞。" +
@@ -48,6 +62,7 @@ extension PreferencesWindowController {
         let stack = NSStackView(views: [
             dojoShareStatusLabel,
             DesignTokens.group(title: "詞條", card: listCard, footnote: hintLabel),
+            DesignTokens.group(card: learnCard),
             makeCommunityPreferencesSection(),
         ])
         stack.orientation = .vertical
@@ -91,8 +106,11 @@ extension PreferencesWindowController {
         var subtitle = !e.wrong.isEmpty && e.wrong != e.correct
             ? "誤辨備註：\(e.wrong)" : "常用拼寫參考"
         if shared { subtitle += " · 社群分享" }
+        if !shared, e.isAutoLearned {
+            subtitle += " · 從修改自動學會" + (e.addedAt.map { " " + String($0.prefix(10)) } ?? "")
+        }
         let badges: [(text: String, style: DesignTokens.BadgeStyle)] =
-            shared ? [("共編", .outline)] : []
+            shared ? [("共編", .outline)] : (e.isAutoLearned ? [("自動", .outline)] : [])
         return CardListView.Row(
             title: title,
             subtitle: subtitle,
@@ -158,6 +176,10 @@ extension PreferencesWindowController {
     func resetVoiceAddButton() {
         voiceAddButton.isEnabled = true
         voiceAddButton.setTitle("用說的新增")
+    }
+
+    @objc private func autoVocabularyChanged() {
+        VocabularyEditTracker.setEnabled(autoVocabularySwitch.state == .on)
     }
 
     @objc private func addDojoEntry() {

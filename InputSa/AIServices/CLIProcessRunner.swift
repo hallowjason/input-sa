@@ -4,7 +4,7 @@ import Darwin
 enum CLITextError: Error, LocalizedError, Equatable {
     case unavailable, unsupportedProvider, unsafeConfiguration, managedConfiguration, launchFailed
     case inputTooLarge, outputTooLarge, emptyOutput, invalidOutput, inputFailed, timeout
-    case nonzeroExit(Int32)
+    case nonzeroExit(Int32), usageLimit
 
     var errorDescription: String? {
         switch self {
@@ -19,6 +19,7 @@ enum CLITextError: Error, LocalizedError, Equatable {
         case .invalidOutput: return "CLI 回傳格式無效，未使用其結果。"
         case .inputFailed: return "CLI 未能完整接收文字，未使用其結果。"
         case .timeout: return "CLI 文字整理逾時，已停止這次處理。"
+        case .usageLimit: return "Claude／Codex 訂閱的用量已達上限，額度重置前無法整理，已保留辨識原文。"
         case .nonzeroExit(let code): return "CLI 執行失敗（代碼 \(code)），請在終端機確認登入或更新版本。"
         }
     }
@@ -305,7 +306,13 @@ enum CLIProcessRunner {
         processMetadataLines()
         if let failure = failure { throw failure }
         // A metadata process is intentionally stopped after its bounded reply.
-        guard metadataReply != nil || child.terminationStatus == 0 else { throw CLITextError.nonzeroExit(child.terminationStatus) }
+        guard metadataReply != nil || child.terminationStatus == 0 else {
+            // The CLI reports an exhausted subscription on stdout and exits non-zero. Only the
+            // classification leaves this function; the text itself is never returned or logged.
+            let said = String(decoding: stdoutData.prefix(2048), as: UTF8.self).lowercased()
+            if said.contains("limit"), said.contains("usage") || said.contains("resets") { throw CLITextError.usageLimit }
+            throw CLITextError.nonzeroExit(child.terminationStatus)
+        }
         guard written == outgoing.count else { throw CLITextError.inputFailed }
         if config.jsonRPCHandshake != nil, metadataReply == nil { throw CLITextError.invalidOutput }
 

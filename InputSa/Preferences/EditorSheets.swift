@@ -84,7 +84,8 @@ final class DojoEntrySheet: NSObject {
         let entry = DojoCorrectionTable.Entry(
             wrong: wrong, correct: correct,
             tier: initialEntry?.tier ?? "always",
-            phonetic: initialEntry?.phonetic ?? false)
+            phonetic: initialEntry?.phonetic ?? false,
+            origin: initialEntry?.origin, addedAt: initialEntry?.addedAt)
         endSheet(with: entry, share: shareSwitch.state == .on)
     }
 

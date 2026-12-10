@@ -24,6 +24,7 @@ PROMPTS=(InputSa/AIServices/DojoCorrectionTable.swift InputSa/AIServices/Transcr
 run_test vocabulary tests/main.swift "${PROMPTS[@]}"
 run_test cleanup tests/DictationCleanupStyleTests.swift "${PROMPTS[@]}"
 run_test screen-context tests/ScreenContextTests.swift "${PROMPTS[@]}"
+run_test vocabulary-learning tests/VocabularyLearningTests.swift InputSa/AIServices/VocabularyLearning.swift InputSa/AIServices/VocabularyPhonetics.swift InputSa/AIServices/DojoCorrectionTable.swift
 run_test language tests/TranslationLanguageTests.swift InputSa/AIServices/TranslationLanguage.swift
 run_test translation tests/TranslationSessionTests.swift InputSa/InputMethod/TranslationSession.swift
 run_test shortcut-taps tests/ShortcutTapGestureTests.swift InputSa/InputMethod/ShortcutTapGesture.swift
@@ -41,4 +42,4 @@ run_test speech-hints tests/SpeechRecognitionHintTests.swift InputSa/AIServices/
 run_test cli-text tests/CLITextServiceTests.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
 bash -n build.sh install.sh package-release.sh tools/sign-app.sh tools/prepare-whisper-runtime.sh tools/prepare-whisper-model.sh
 git diff --check
-echo "All 18 local test suites and script syntax checks passed."
+echo "All 19 local test suites and script syntax checks passed."

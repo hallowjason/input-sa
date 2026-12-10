@@ -42,6 +42,7 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate,
     var muteWhileRecordingSwitch: NSSwitch!
     var liveSegmentsSwitch: NSSwitch!
     var screenContextSwitch: NSSwitch!
+    var autoVocabularySwitch: NSSwitch!
     var cleanupStylePicker: NSPopUpButton!
     var voiceProviderChoices: SoftChoiceGrid!
     var polishProviderChoices: SoftChoiceGrid!
