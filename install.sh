@@ -64,7 +64,7 @@ for pid in $(pgrep -x 'Input-sa' || true); do
             attempts=$((attempts + 1))
         done
         if [ "$process_path" = "$installed_executable" ]; then
-            echo "Installed Input-sa did not exit; its installation was preserved." >&2
+            echo "Installed Input-sa did not exit (a dictation may be in progress); its installation was preserved. Re-run when idle." >&2
             exit 1
         fi
     fi

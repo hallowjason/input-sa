@@ -222,7 +222,7 @@ final class ApplePolishService {
     /// Strip artifacts the model occasionally wraps around an otherwise good
     /// result, so borderline outputs survive instead of tripping the fingerprints.
     private static func sanitize(_ raw: String) -> String {
-        var s = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        var s = TranscriptionMode.extractPolished(raw)
         for tag in ["<transcript>", "</transcript>"] {
             s = s.replacingOccurrences(of: tag, with: "")
         }

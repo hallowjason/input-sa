@@ -1017,6 +1017,9 @@ final class InputController: NSObject {
 
     private func debugLog(_ msg: String) { inputSaLog(msg) }
 
+    /// True while a dictation or translation is recording, recognising or polishing.
+    var hasActiveSession: Bool { dictationSession?.isActive == true || translationSession?.isActive == true }
+
     private func cancelDictation(token: UUID) {
         guard dictationSession?.id == token, dictationSession?.isActive == true else { return }
         invalidateRecordingTaps()

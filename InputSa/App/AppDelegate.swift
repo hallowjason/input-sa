@@ -26,7 +26,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             // callback first so queued drain completions can reply to AppKit.
             RunLoop.main.perform(inModes: [.common]) { [weak self] in
                 guard let self, !self.isTerminating else { return }
-                NSApp.terminate(nil)
+                // An install that restarted the app mid-dictation threw the spoken text away.
+                // Stay up while a session is active; install.sh gives up and can be re-run.
+                self.terminateWhenIdle(deadline: Date().addingTimeInterval(600))
             }
         }
         terminationSignal.resume()
@@ -91,6 +93,15 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         WhisperRuntime.shared.shutdown()
+    }
+
+    private func terminateWhenIdle(deadline: Date) {
+        guard !isTerminating else { return }
+        if inputController.hasActiveSession, Date() < deadline {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in self?.terminateWhenIdle(deadline: deadline) }
+            return
+        }
+        NSApp.terminate(nil)
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {

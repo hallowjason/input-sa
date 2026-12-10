@@ -42,7 +42,7 @@ final class CLITextService {
                  priorContext: String? = nil, screenContext: ScreenContext? = nil,
                  completion: @escaping (Result<String, Error>) -> Void) -> CLITextRequest? {
         run(prompt: mode.systemPrompt(transcript: text, priorContext: priorContext, screenContext: screenContext),
-            provider: provider, completion: completion)
+            provider: provider, completion: { completion($0.map(TranscriptionMode.extractPolished)) })
     }
 
     @discardableResult

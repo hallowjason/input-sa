@@ -54,7 +54,8 @@ final class GeminiPolishService {
         }
         attempt(text: text, mode: mode, priorContext: priorContext, screenContext: screenContext,
                 apiKey: apiKey, modelIndex: 0,
-                onPartial: onPartial, completion: completion)
+                onPartial: onPartial.map { show in { show(TranscriptionMode.extractPolished($0)) } },
+                completion: completion)
     }
 
     private func attempt(
@@ -277,7 +278,7 @@ private final class SSEStreamTask: NSObject, URLSessionDataDelegate {
             return
         }
 
-        let clean = accumulated.trimmingCharacters(in: .whitespacesAndNewlines)
+        let clean = TranscriptionMode.extractPolished(accumulated)
         guard !clean.isEmpty else {
             finish(.failure(NSError(domain: "InputSa", code: 13,
                 userInfo: [NSLocalizedDescriptionKey: "Gemini(\(modelName)): empty streaming response"])))
