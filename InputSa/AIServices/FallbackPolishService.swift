@@ -9,7 +9,8 @@ import Darwin
 ///   connection goes to the resolved Tailscale IP, never through a proxy.
 /// - Bearer key from the Keychain (`APIKeyStore.polishFallbackKey`).
 /// - Fails fast: 1.5 s to resolve and to reach the server, 10 s in total.
-/// - Sends the transcript, the user's vocabulary and prior context only.
+/// - Sends the transcript, the user's vocabulary, prior context and habit
+///   examples (the user's own past dictations, fewer than the CLI gets) only.
 ///   Screen context is deliberately left out: the small local model has not
 ///   been evaluated with it and is more likely to copy or answer it.
 /// - Nothing is logged here; the caller logs time, lengths and failure class.
@@ -63,6 +64,7 @@ final class FallbackPolishService {
     /// `completion` runs on the main thread.
     @discardableResult
     func enhance(text: String, mode: TranscriptionMode, priorContext: String?,
+                 habitExamples: [HabitExample] = [],
                  completion: @escaping (Result<String, FallbackPolish.Failure>) -> Void) -> Request {
         let request = Request()
         let started = Date()
@@ -77,7 +79,10 @@ final class FallbackPolishService {
             guard let address = Self.tailscaleAddress(for: endpoint.host) else { return finish(.failure(.notOnTailnet)) }
             let base = "http://\(address):\(endpoint.port)"
             // Deliberately no screenContext here (see the type comment).
-            let prompt = mode.systemPrompt(transcript: text, priorContext: priorContext)
+            // Habit examples are the user's own words, so they may go to the
+            // user's own Mac mini (in a smaller budget than the CLI gets).
+            let prompt = mode.systemPrompt(transcript: text, priorContext: priorContext,
+                                           habitExamples: habitExamples)
             guard let body = try? FallbackPolish.requestBody(prompt: prompt, transcriptLength: text.count),
                   let healthURL = URL(string: base + "/health"),
                   let chatURL = URL(string: base + "/v1/chat/completions") else { return finish(.failure(.notConfigured)) }

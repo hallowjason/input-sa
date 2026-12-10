@@ -43,6 +43,7 @@ final class GeminiPolishService {
         mode: TranscriptionMode,
         priorContext: String? = nil,
         screenContext: ScreenContext? = nil,
+        habitExamples: [HabitExample] = [],
         onPartial: ((String) -> Void)? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) {
@@ -53,7 +54,7 @@ final class GeminiPolishService {
             return
         }
         attempt(text: text, mode: mode, priorContext: priorContext, screenContext: screenContext,
-                apiKey: apiKey, modelIndex: 0,
+                habitExamples: habitExamples, apiKey: apiKey, modelIndex: 0,
                 onPartial: onPartial.map { show in { show(TranscriptionMode.extractPolished($0)) } },
                 completion: completion)
     }
@@ -63,6 +64,7 @@ final class GeminiPolishService {
         mode: TranscriptionMode,
         priorContext: String?,
         screenContext: ScreenContext?,
+        habitExamples: [HabitExample],
         apiKey: String,
         modelIndex: Int,
         onPartial: ((String) -> Void)?,
@@ -77,7 +79,7 @@ final class GeminiPolishService {
             NSLog("[InputSa] Gemini %@ failed (%@) — falling back to %@",
                   model, err.localizedDescription, self.modelChain[modelIndex + 1])
             self.attempt(text: text, mode: mode, priorContext: priorContext,
-                         screenContext: screenContext, apiKey: apiKey,
+                         screenContext: screenContext, habitExamples: habitExamples, apiKey: apiKey,
                          modelIndex: modelIndex + 1,
                          onPartial: onPartial, completion: completion)
         }
@@ -91,7 +93,7 @@ final class GeminiPolishService {
         request.timeoutInterval = overallTimeout
 
         let prompt = mode.systemPrompt(transcript: text, priorContext: priorContext,
-                                       screenContext: screenContext)
+                                       screenContext: screenContext, habitExamples: habitExamples)
         let body: [String: Any] = [
             "contents": [["parts": [["text": prompt]]]],
             "generationConfig": [

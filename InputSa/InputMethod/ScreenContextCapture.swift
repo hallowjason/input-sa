@@ -641,6 +641,7 @@ final class ScreenContextCapture {
         stats.diagnostics = t.diagnostics
         var method: String
         var collector: SurroundingTextCollector
+        var inputFrame: CGRect?
         if let anchor = start.anchor, start.anchorRole == "AXWebArea" {
             // Focus is the page itself: its visible text, top-down.
             method = "page"
@@ -656,6 +657,7 @@ final class ScreenContextCapture {
             method = "siblings"
             collector = SurroundingTextCollector(order: .nearestFirst)
             let input = ax.frame(anchor)
+            inputFrame = input
             let filter = WalkFilter(clip: clip, column: input, above: nil)
             var node = anchor
             levels: for _ in 0..<maxWalkLevels {
@@ -719,6 +721,9 @@ final class ScreenContextCapture {
             + "nodes \(stats.nodes), hidden \(stats.hidden), other column \(stats.otherColumn), "
             + "not above \(stats.notAbove), editable \(stats.editable), secure \(stats.secure), "
             + "unreadable \(stats.unreadable)\(levels) (\(ms) ms\(stats.stop.isEmpty ? "" : ", stop: \(stats.stop)"))")
+        if ScreenContextOCR.applies(bundleID: t.bundleID, accessibilityChars: text.count) {
+            recognizeAboveInput(t, window: clip, input: inputFrame, into: capture)
+        }
         if stats.diagnostics {
             let roles = stats.textless.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
             inputSaLog("screen diag walk: no text from [\(roles)]"
@@ -802,6 +807,59 @@ final class ScreenContextCapture {
             return false
         case .skip, .editable:
             return true
+        }
+    }
+
+    // MARK: - Text recognition fallback (allow-listed apps, off by default)
+
+    /// Captures the region above the input in the app's own window and
+    /// recognises its text (see `ScreenContextOCR`). Never asks for Screen
+    /// Recording: without it this logs one line and returns, so no system
+    /// prompt can appear mid-dictation from here. Runs in the background;
+    /// a result after the budget, after secure input began, or after the
+    /// dictation ended is dropped. The image is never written anywhere.
+    private static func recognizeAboveInput(_ t: Target, window: CGRect?, input: CGRect?,
+                                            into capture: ScreenContextCapture) {
+        guard CGPreflightScreenCaptureAccess() else {
+            inputSaLog("screen context ocr skipped (no screen recording permission)")
+            return
+        }
+        guard let window = window, let input = input,
+              let crop = ScreenContextOCR.cropRect(window: window, input: input) else {
+            inputSaLog("screen context ocr skipped (no input region)")
+            return
+        }
+        guard #available(macOS 14.0, *) else {
+            inputSaLog("screen context ocr skipped (needs macOS 14)")
+            return
+        }
+        captureAndRecognize(pid: t.pid, window: window, crop: crop, box: WeakCapture(capture))
+    }
+
+    @available(macOS 14.0, *)
+    private static func captureAndRecognize(pid: pid_t, window: CGRect, crop: CGRect, box: WeakCapture) {
+        let began = Date()
+        Task.detached(priority: .userInitiated) {
+            func ms() -> Int { Int(Date().timeIntervalSince(began) * 1000) }
+            func late() -> Bool { Date().timeIntervalSince(began) > ScreenContextOCR.budget }
+            do {
+                let image: CGImage
+                do {
+                    image = try await ScreenContextOCR.capture(pid: pid, windowFrame: window, crop: crop)
+                } catch ScreenContextOCR.CaptureError.windowNotFound {
+                    inputSaLog("screen context ocr skipped (window not found, \(ms()) ms)")
+                    return
+                }
+                guard !late() else { inputSaLog("screen context ocr skipped (timeout after capture, \(ms()) ms)"); return }
+                let lines = try ScreenContextOCR.recognize(image)
+                guard !late() else { inputSaLog("screen context ocr skipped (timeout, \(ms()) ms)"); return }
+                guard !IsSecureEventInputEnabled() else { inputSaLog("screen context ocr skipped (secure input)"); return }
+                let text = ScreenContextOCR.text(from: lines)
+                inputSaLog("screen context surrounding: \(text.count) chars, method=ocr, lines \(lines.count) (\(ms()) ms)")
+                if !text.isEmpty { box.value?.addSurrounding(text) }
+            } catch {
+                inputSaLog("screen context ocr failed (\((error as NSError).domain) \((error as NSError).code), \(ms()) ms)")
+            }
         }
     }
 

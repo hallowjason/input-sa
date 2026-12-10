@@ -40,8 +40,10 @@ final class CLITextService {
     @discardableResult
     func enhance(text: String, mode: TranscriptionMode, provider: APIKeyStore.PolishProvider,
                  priorContext: String? = nil, screenContext: ScreenContext? = nil,
+                 habitExamples: [HabitExample] = [],
                  completion: @escaping (Result<String, Error>) -> Void) -> CLITextRequest? {
-        run(prompt: mode.systemPrompt(transcript: text, priorContext: priorContext, screenContext: screenContext),
+        run(prompt: mode.systemPrompt(transcript: text, priorContext: priorContext, screenContext: screenContext,
+                                      habitExamples: habitExamples),
             provider: provider, completion: { completion($0.map(TranscriptionMode.extractPolished)) })
     }
 

@@ -18,6 +18,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         _ = ModelManager.shared   // start model verification now, not at the first recording
         ScreenContextCapture.installProbeObserver()   // inert unless screen-context diagnostics are on
+        DispatchQueue.global(qos: .utility).async { _ = HabitExampleStore.shared }   // load off the main thread
         // The installer sends SIGTERM only to this exact app. Route it through
         // normal termination so history drains and the owned Whisper child exits.
         signal(SIGTERM, SIG_IGN)

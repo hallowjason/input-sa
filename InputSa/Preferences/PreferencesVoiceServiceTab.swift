@@ -151,6 +151,10 @@ extension PreferencesWindowController {
         screenContextSwitch.state = ScreenContextPolicy.isEnabled() ? .on : .off
         screenContextSwitch.target = self
         screenContextSwitch.action = #selector(screenContextChanged)
+        screenOCRSwitch = NSSwitch()
+        screenOCRSwitch.state = ScreenContextOCR.isEnabled() ? .on : .off
+        screenOCRSwitch.target = self
+        screenOCRSwitch.action = #selector(screenOCRChanged)
 
         polishFallbackSwitch = NSSwitch()
         polishFallbackSwitch.state = FallbackPolish.isEnabled() ? .on : .off
@@ -163,6 +167,12 @@ extension PreferencesWindowController {
         polishFallbackHostField.delegate = self   // saved on end-editing, like the key fields
         polishFallbackHostField.widthAnchor.constraint(equalToConstant: 160).isActive = true
 
+        habitExamplesSwitch = NSSwitch()
+        habitExamplesSwitch.state = HabitExamples.isEnabled() ? .on : .off
+        habitExamplesSwitch.target = self
+        habitExamplesSwitch.action = #selector(habitExamplesChanged)
+        let habitClearButton = DesignTokens.pushButton(title: "清除", target: self, action: #selector(clearHabitExamples))
+
         let polishCard = DesignTokens.groupCard([
             polishStatus.row,
             DesignTokens.hairline(),
@@ -172,12 +182,23 @@ extension PreferencesWindowController {
                              subtitle: "錄音時讀取輸入框與目前視窗的畫面文字，隨雲端整理送出以拼對人名；不讀密碼欄位與密碼管理器",
                              control: screenContextSwitch),
             DesignTokens.hairline(),
+            DesignTokens.row(title: "LINE 對話改用截圖辨識",
+                             subtitle: "LINE 讀不到文字時，擷取 LINE 視窗輸入框上方那一欄，在本機辨識文字；需要「螢幕錄製」權限，開啟時會詢問",
+                             control: screenOCRSwitch),
+            DesignTokens.hairline(),
             DesignTokens.row(title: "Claude／Codex 失敗時改用 Mac mini 整理",
                              subtitle: "用量用完或連不上時，經 Tailscale 改由自己的 Mac mini 整理；不送畫面文字",
                              control: polishFallbackSwitch),
             DesignTokens.hairline(),
             DesignTokens.row(title: "Mac mini 位址", subtitle: "Tailscale 名稱或 100.x 位址，可加 :連接埠",
                              control: polishFallbackHostField),
+            DesignTokens.hairline(),
+            DesignTokens.row(title: "參考我過去的聽寫習慣",
+                             subtitle: "只收你沒改就送出、或改過才送出的聽寫，整理時附上幾則當用字與標點的參考",
+                             control: habitExamplesSwitch),
+            DesignTokens.hairline(),
+            DesignTokens.row(title: "清除已存的聽寫範例", subtitle: "刪除這台 Mac 上存的所有範例，無法還原",
+                             control: habitClearButton),
             cliConfigurationSection,
             conditionalSection(rows: [   // not conditional, but reuses the hairline wrapper
                 DesignTokens.row(title: "Gemini API Key", subtitle: "翻譯與口頭加詞使用", control: geminiField),
@@ -306,6 +327,45 @@ extension PreferencesWindowController {
 
     @objc private func liveSegmentsChanged() {
         WhisperVoiceService.liveSegmentsEnabled = (liveSegmentsSwitch.state == .on)
+    }
+
+    /// Screen Recording is requested only here, by the user's own switch,
+    /// never during a dictation (the capture path only checks it).
+    @objc private func screenOCRChanged() {
+        let on = screenOCRSwitch.state == .on
+        UserDefaults.standard.set(on, forKey: ScreenContextOCR.enabledKey)
+        guard on, !CGPreflightScreenCaptureAccess() else { return }
+        _ = CGRequestScreenCaptureAccess()
+        guard let window = window else { return }
+        let alert = NSAlert()
+        alert.messageText = "需要「螢幕錄製」權限"
+        alert.informativeText = "請在「系統設定 → 隱私權與安全性 → 螢幕與系統錄音」允許 Input-sa。允許後若系統要求「結束並重新打開」，請照做。允許之前，這個功能會安靜略過，不會在聽寫時跳出詢問。"
+        alert.addButton(withTitle: "好")
+        alert.beginSheetModal(for: window)
+    }
+
+    @objc private func habitExamplesChanged() {
+        UserDefaults.standard.set(habitExamplesSwitch.state == .on, forKey: HabitExamples.enabledKey)
+    }
+
+    @objc private func clearHabitExamples() {
+        guard let window = window else { return }
+        let alert = NSAlert()
+        alert.messageText = "清除已存的聽寫範例？"
+        alert.informativeText = "目前存了 \(HabitExampleStore.shared.count) 則，刪除後無法還原。口述紀錄不受影響。"
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: "清除")
+        alert.addButton(withTitle: "取消")
+        alert.beginSheetModal(for: window) { response in
+            guard response == .alertFirstButtonReturn else { return }
+            do { try HabitExampleStore.shared.clear() } catch {
+                let failed = NSAlert()
+                failed.messageText = "範例沒有清除"
+                failed.informativeText = error.localizedDescription
+                failed.addButton(withTitle: "好")
+                failed.runModal()
+            }
+        }
     }
 
     @objc private func polishFallbackChanged() {

@@ -20,7 +20,7 @@ run_test() {
 PROMPTS=(InputSa/AIServices/DojoCorrectionTable.swift InputSa/AIServices/TranscriptionMode.swift
          InputSa/AIServices/DictationCleanupStyle.swift InputSa/Learning/UserStyleModel.swift
          InputSa/AIServices/SpeechRecognitionHints.swift InputSa/AIServices/VocabularyPhonetics.swift
-         InputSa/AIServices/ScreenContext.swift)
+         InputSa/AIServices/ScreenContext.swift InputSa/AIServices/HabitExamples.swift)
 run_test vocabulary tests/main.swift "${PROMPTS[@]}"
 run_test cleanup tests/DictationCleanupStyleTests.swift "${PROMPTS[@]}"
 run_test screen-context tests/ScreenContextTests.swift "${PROMPTS[@]}"
@@ -41,6 +41,8 @@ run_test whisper-download tests/WhisperDownloadTests.swift InputSa/AIServices/Mo
 run_test speech-hints tests/SpeechRecognitionHintTests.swift InputSa/AIServices/SpeechRecognitionHints.swift InputSa/AIServices/DojoCorrectionTable.swift InputSa/AIServices/VocabularyPhonetics.swift
 run_test cli-text tests/CLITextServiceTests.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
 run_test polish-fallback tests/FallbackPolishTests.swift InputSa/AIServices/FallbackPolish.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
+run_test habit-examples tests/HabitExamplesTests.swift "${PROMPTS[@]}"
+run_test screen-ocr tests/ScreenContextOCRTests.swift InputSa/AIServices/ScreenContextOCR.swift "${PROMPTS[@]}"
 bash -n build.sh install.sh package-release.sh tools/sign-app.sh tools/prepare-whisper-runtime.sh tools/prepare-whisper-model.sh
 git diff --check
-echo "All 20 local test suites and script syntax checks passed."
+echo "All 22 local test suites and script syntax checks passed."

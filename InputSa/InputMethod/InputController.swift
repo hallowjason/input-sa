@@ -154,6 +154,7 @@ final class InputController: NSObject {
         }
 
         vocabularyTracker.onLearned = { [weak self] pairs in self?.learnVocabulary(pairs) }
+        vocabularyTracker.onVerified = { [weak self] example in self?.saveHabitExample(example) }
 
         NSLog("[InputSa] CGEventTap active (voice + polish mode)")
     }
@@ -279,6 +280,10 @@ final class InputController: NSObject {
 
         if type == .keyDown {
             recordKeystrokeForAttribution(keyCode: keyCode, flags: flags, event: event)
+            // Send detection for habit examples: key timing only, real keys only.
+            if event.getIntegerValueField(.eventSourceUnixProcessID) == 0 {
+                vocabularyTracker.noteKeyDown(isReturn: keyCode == kVKReturn || keyCode == 76)
+            }
             // A modifier used with any ordinary key is a native shortcut, never
             // a recording toggle. It does not cancel an existing recording.
             shortcutGesture.invalidateModifierCandidate()
@@ -1071,7 +1076,8 @@ final class InputController: NSObject {
             finishAndInject(delivery.text)
             if !dictationIsVocabulary {
                 vocabularyTracker.start(element: target, pid: session.processID, bundleID: session.appID,
-                                        injected: delivery.text)
+                                        injected: delivery.text, source: session.snapshot?.normalizedText ?? "",
+                                        style: habitStyleKey)
             }
         }
         saveDictationHistory(status: copied ? .copied : .sent, finalText: delivery.text)
@@ -1145,8 +1151,18 @@ final class InputController: NSObject {
         screenContext: ScreenContext? = nil,
         onPartial: ((String) -> Void)? = nil,
         onFallback: ((String) -> Void)? = nil,
+        useHabits: Bool = false,
         completion: @escaping (Result<String, Error>) -> Void
     ) -> CLITextRequest? {
+        // The user's verified past dictations (dictation polish only, cloud
+        // and backup providers; Apple's small local model never gets them).
+        let pool = useHabits && provider != .apple && HabitExamples.isEnabled() ? HabitExampleStore.shared.all : []
+        let appID = dictationSession?.appID
+        let habits = HabitExamples.select(from: pool, appBundleID: appID, style: habitStyleKey, budget: .standard)
+        let backupHabits = HabitExamples.select(from: pool, appBundleID: appID, style: habitStyleKey, budget: .backup)
+        if !habits.isEmpty {
+            debugLog("habit examples: \(habits.count) (\(habits.reduce(0) { $0 + $1.source.count + $1.final.count }) chars)")
+        }
         switch provider {
         case .apple:
             // Apple's on-device 3B is deliberately NOT given prior context: extra
@@ -1157,7 +1173,7 @@ final class InputController: NSObject {
             return nil
         case .gemini:
             GeminiPolishService.shared.enhance(text: text, mode: mode, priorContext: priorContext,
-                                               screenContext: screenContext,
+                                               screenContext: screenContext, habitExamples: habits,
                                                onPartial: onPartial, completion: completion)
             return nil
         case .codex, .claude:
@@ -1165,12 +1181,12 @@ final class InputController: NSObject {
             // Within 10 minutes of a usage-limit failure the CLI would fail
             // again; go straight to the backup instead of waiting for it.
             if fallbackOn, polishFallbackCooldown.isActive(for: provider) {
-                runPolishFallback(text: text, mode: mode, priorContext: priorContext, reason: .usageLimit,
-                                  provider: provider, onFallback: onFallback, completion: completion)
+                runPolishFallback(text: text, mode: mode, priorContext: priorContext, habits: backupHabits,
+                                  reason: .usageLimit, provider: provider, onFallback: onFallback, completion: completion)
                 return nil
             }
             return CLITextService.shared.enhance(text: text, mode: mode, provider: provider,
-                priorContext: priorContext, screenContext: screenContext) { [weak self] result in
+                priorContext: priorContext, screenContext: screenContext, habitExamples: habits) { [weak self] result in
                 guard case .failure(let error) = result, fallbackOn,
                       let reason = FallbackPolish.reason(provider: provider, error: error) else {
                     return completion(result)
@@ -1178,8 +1194,9 @@ final class InputController: NSObject {
                 DispatchQueue.main.async {
                     guard let self = self else { return completion(result) }
                     if reason == .usageLimit { self.polishFallbackCooldown.noteUsageLimit(provider: provider) }
-                    self.runPolishFallback(text: text, mode: mode, priorContext: priorContext, reason: reason,
-                                           provider: provider, onFallback: onFallback, completion: completion)
+                    self.runPolishFallback(text: text, mode: mode, priorContext: priorContext, habits: backupHabits,
+                                           reason: reason, provider: provider, onFallback: onFallback,
+                                           completion: completion)
                 }
             }
         }
@@ -1192,13 +1209,14 @@ final class InputController: NSObject {
     /// passed on: the small model has not been evaluated with it. Vocabulary
     /// and prior context go in the prompt as usual. Main thread.
     private func runPolishFallback(text: String, mode: TranscriptionMode, priorContext: String?,
-                                   reason: FallbackPolish.Reason, provider: APIKeyStore.PolishProvider,
+                                   habits: [HabitExample], reason: FallbackPolish.Reason, provider: APIKeyStore.PolishProvider,
                                    onFallback: ((String) -> Void)?,
                                    completion: @escaping (Result<String, Error>) -> Void) {
         let why = FallbackPolish.describe(reason, provider: provider)
         let began = Date()
         onFallback?(why)
-        FallbackPolishService.shared.enhance(text: text, mode: mode, priorContext: priorContext) { [weak self] result in
+        FallbackPolishService.shared.enhance(text: text, mode: mode, priorContext: priorContext,
+                                             habitExamples: habits) { [weak self] result in
             let ms = Int(Date().timeIntervalSince(began) * 1000)
             switch result {
             case .success(let polished):
@@ -1305,7 +1323,8 @@ final class InputController: NSObject {
                 guard let self = self, self.dictationSession?.id == token else { return }
                 self.polishFallbackNote = why
                 self.dictationHUD.setStatus("改用 Mac mini 備援整理中（\(why)）")
-            }
+            },
+            useHabits: true
         ) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.dictationSession?.id == token,
@@ -1370,7 +1389,7 @@ final class InputController: NSObject {
                                      onFallback: { [weak self] why in
                                          guard self?.dictationSession?.id == token else { return }
                                          self?.polishFallbackNote = why
-                                     }) { [weak self] result in
+                                     }, useHabits: true) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.dictationSession?.id == token else { return }
                 var polished = (try? result.get()).map(OpenCCConverter.shared.convertIfSimplified)
@@ -1423,6 +1442,29 @@ final class InputController: NSObject {
     private func finishAndInject(_ text: String) {
         injectText(text)
         NSSound(named: "Pop")?.play()   // brief audio cue so user knows text was inserted
+    }
+
+    /// Cleanup style plus custom prompt of the current dictation: examples
+    /// are only shown to dictations polished the same way.
+    private var habitStyleKey: String {
+        if case .custom(let id, _) = dictationMode { return "\(dictationStyle.rawValue):\(id)" }
+        return dictationStyle.rawValue
+    }
+
+    /// Stores a dictation the user sent as is or after editing it, for later
+    /// prompts. Lengths only in the log.
+    private func saveHabitExample(_ example: HabitExample) {
+        guard HabitExamples.isEnabled(), !ScreenContextPolicy.isExcluded(bundleID: example.appBundleID),
+              !example.source.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return }
+        historyQueue.async {
+            do {
+                let saved = try HabitExampleStore.shared.add(example)
+                inputSaLog(saved ? "habit example saved (\(HabitExampleStore.shared.count) stored)"
+                    : "habit example not saved (store unreadable)")
+            } catch {
+                inputSaLog("habit example save failed (\((error as NSError).code))")
+            }
+        }
     }
 
     /// Saves pairs learned from an edit after dictation as personal entries
