@@ -279,6 +279,33 @@ enum ScreenContextWalk {
         "AXDockItem", "AXHandle", "AXMatte", "AXSecureTextField",
     ]
 
+    /// List and table items whose text sits on the item itself rather than in
+    /// a text child (Qt apps such as LINE expose each message as an AXRow with
+    /// no text children). Read only when nothing inside the item gave text.
+    static let labelledItemRoles: Set<String> = ["AXRow", "AXCell"]
+
+    /// The item's own text: value, then title, then description, skipping
+    /// blanks and bare times or dates ("10:42", "下午 3:05", "2026/12/10").
+    /// nil for any other role.
+    static func itemLabel(role: String?, value: String?, title: String?, description: String?) -> String? {
+        guard let role = role, labelledItemRoles.contains(role) else { return nil }
+        for candidate in [value, title, description] {
+            let text = (candidate ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty, !isTimeOrDate(text) { return text }
+        }
+        return nil
+    }
+
+    /// Short strings made only of digits, separators and AM/PM words.
+    static func isTimeOrDate(_ text: String) -> Bool {
+        guard text.count <= 16, text.contains(where: { $0.isNumber }) else { return false }
+        var rest = text
+        for word in ["上午", "下午", "AM", "PM", "am", "pm", "a.m.", "p.m."] {
+            rest = rest.replacingOccurrences(of: word, with: "")
+        }
+        return rest.allSatisfy { $0.isNumber || ":/-. ".contains($0) }
+    }
+
     /// On screen: a non-empty frame that overlaps the clip (the window). A
     /// node without a frame is kept; its parent was already judged visible.
     static func isVisible(_ frame: CGRect?, clip: CGRect?) -> Bool {

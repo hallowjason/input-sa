@@ -335,6 +335,26 @@ struct ScreenContextTests {
         check("frameless node cannot be placed", !ScreenContextWalk.isAbove(nil, input: input))
         check("no input: everything qualifies", ScreenContextWalk.isAbove(nil, input: nil))
 
+        // List/table items with their text on the item itself (LINE's AXRow).
+        typealias W = ScreenContextWalk
+        check("row value is its text", W.itemLabel(role: "AXRow", value: " 明天見 ", title: nil, description: nil) == "明天見")
+        check("row falls back to title then description",
+              W.itemLabel(role: "AXRow", value: "", title: nil, description: "好的收到") == "好的收到"
+              && W.itemLabel(role: "AXCell", value: nil, title: "標題", description: "說明") == "標題")
+        check("bare time or date is skipped for the next attribute",
+              W.itemLabel(role: "AXRow", value: "10:42", title: nil, description: "我到了") == "我到了"
+              && W.itemLabel(role: "AXRow", value: "下午 3:05", title: nil, description: nil) == nil
+              && W.itemLabel(role: "AXRow", value: "2026/12/10", title: nil, description: nil) == nil)
+        check("only list and table items use their own label",
+              W.itemLabel(role: "AXButton", value: "傳送", title: nil, description: nil) == nil
+              && W.itemLabel(role: "AXGroup", value: "x", title: nil, description: nil) == nil
+              && W.itemLabel(role: nil, value: "x", title: nil, description: nil) == nil)
+        check("blank row gives nothing", W.itemLabel(role: "AXRow", value: "  ", title: "", description: nil) == nil)
+        check("time detector", W.isTimeOrDate("10:42 PM") && W.isTimeOrDate("12/10") && W.isTimeOrDate("上午 9:00"))
+        check("message with numbers is not a time",
+              !W.isTimeOrDate("3點見") && !W.isTimeOrDate("好") && !W.isTimeOrDate("電話 0912-345-678 打給我"))
+        check("item roles are not skipped or editable", W.kind(role: "AXRow") == .container && W.kind(role: "AXCell") == .container)
+
         // Tail collector keeps the newest (bottom) text within the limit.
         var tail = SurroundingTextCollector(order: .readingOrderTail, limit: 10)
         for piece in ["第一則舊訊息很長", "第二則", "最新一則"] { tail.add(piece) }

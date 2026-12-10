@@ -102,6 +102,56 @@ final class ScreenContextCapture {
         return capture
     }
 
+    // MARK: - Diagnostics probe (only while diagnostics are on)
+
+    /// Distributed notification whose object is a bundle id: runs one capture
+    /// attempt on that running app with diagnostics, so its tree can be
+    /// examined without a dictation. Does nothing unless screen context and
+    /// diagnostics are both on; at most one probe per 3 s; the exclusion list,
+    /// accessibility trust and secure input are checked as for a dictation.
+    /// What it reads is thrown away; the log gets the usual lengths and shapes.
+    static let probeNotification = Notification.Name("com.inputsa.screenContext.probe")
+    private static var probeObserver: NSObjectProtocol?
+    private static var lastProbe = Date.distantPast
+
+    /// Main thread, once at launch.
+    static func installProbeObserver() {
+        guard probeObserver == nil else { return }
+        probeObserver = DistributedNotificationCenter.default().addObserver(
+            forName: probeNotification, object: nil, queue: .main) { note in
+            probe(bundleID: note.object as? String)
+        }
+    }
+
+    private static func probe(bundleID: String?) {
+        guard ScreenContextPolicy.isEnabled(), ScreenContextPolicy.diagnosticsEnabled() else { return }
+        let now = Date()
+        guard now.timeIntervalSince(lastProbe) >= 3 else { return }
+        lastProbe = now
+        guard let bundleID = bundleID, !bundleID.isEmpty, bundleID.count <= 255,
+              let app = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first else {
+            inputSaLog("screen diag probe: skipped (no such running app)")
+            return
+        }
+        guard !ScreenContextPolicy.isExcluded(bundleID: bundleID) else {
+            inputSaLog("screen diag probe: skipped (excluded)")
+            return
+        }
+        guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else {
+            inputSaLog("screen diag probe: skipped (no accessibility permission or secure input)")
+            return
+        }
+        let target = Target(pid: app.processIdentifier, bundleID: bundleID, appName: app.localizedName,
+                            bundleURL: app.bundleURL, isTerminal: ScreenContextPolicy.isTerminal(bundleID: bundleID),
+                            diagnostics: true, startedAt: now)
+        inputSaLog("screen diag probe: app=\(bundleID) active=\(app.isActive)")
+        queue.async {
+            let capture = ScreenContextCapture()
+            attempt(0, target, WeakCapture(capture), allowActivation: false)
+            withExtendedLifetime(capture) {}
+        }
+    }
+
     // MARK: - Attempts (queue only)
 
     private static func attempt(_ index: Int, _ t: Target, _ box: WeakCapture, allowActivation: Bool) {
@@ -555,6 +605,23 @@ final class ScreenContextCapture {
         var stop = ""
         /// Per level of the sibling walk: "children/own index" (-1 = not listed).
         var levels: [String] = []
+        /// Pieces of text collected so far (tells whether a subtree gave any).
+        var added = 0
+        /// Diagnostics only: visible nodes that gave no text, by role, and the
+        /// shapes of the first few (lengths and standard names only).
+        var diagnostics = false
+        var textless: [String: Int] = [:]
+        var samples: [String] = []
+        mutating func noteTextless(_ element: AXUIElement, role: String?, children: Int, frame: CGRect?, ax: Reader) {
+            guard diagnostics else { return }
+            textless[ScreenContext.loggableAXName(role), default: 0] += 1
+            guard samples.count < 3 else { return }
+            var line = Diagnostics.shape(element, role: role, children: children, ax: ax)
+            // An item with no children may still answer a hit test with a
+            // deeper element (Qt builds table cells only on demand).
+            if samples.isEmpty, let frame = frame { line += " hit: " + Diagnostics.hitShape(element, at: frame, ax: ax) }
+            samples.append(line)
+        }
     }
 
     /// Filters for one walk.
@@ -571,6 +638,7 @@ final class ScreenContextCapture {
         let ax = Reader(deadline: began.addingTimeInterval(surroundingBudget))
         let clip = start.window.flatMap { ax.frame($0) }
         var stats = WalkStats()
+        stats.diagnostics = t.diagnostics
         var method: String
         var collector: SurroundingTextCollector
         if let anchor = start.anchor, start.anchorRole == "AXWebArea" {
@@ -651,6 +719,11 @@ final class ScreenContextCapture {
             + "nodes \(stats.nodes), hidden \(stats.hidden), other column \(stats.otherColumn), "
             + "not above \(stats.notAbove), editable \(stats.editable), secure \(stats.secure), "
             + "unreadable \(stats.unreadable)\(levels) (\(ms) ms\(stats.stop.isEmpty ? "" : ", stop: \(stats.stop)"))")
+        if stats.diagnostics {
+            let roles = stats.textless.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            inputSaLog("screen diag walk: no text from [\(roles)]"
+                + stats.samples.enumerated().map { " | sample \($0.offset + 1): \($0.element)" }.joined())
+        }
     }
 
     /// Visits one node and (for containers) its subtree. Returns false when
@@ -687,17 +760,46 @@ final class ScreenContextCapture {
             if text.isEmpty, info.role == "AXStaticText" {
                 text = ax.string(element, kAXTitleAttribute) ?? ax.string(element, kAXDescriptionAttribute) ?? ""
             }
+            if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                stats.noteTextless(element, role: info.role, children: 0, frame: info.frame, ax: ax)
+                return true
+            }
+            stats.added += 1
             if collector.add(text) { return true }
             stats.stop = "text limit"
             return false
         case .container:
             guard depth < maxWalkDepth else { return true }
             let children = ax.children(element, role: info.role)
+            let addedBefore = stats.added
             for child in (reverse ? Array(children.reversed()) : children) {
                 guard visit(child, depth: depth + 1, reverse: reverse, ax: ax, filter: filter,
                             collector: &collector, stats: &stats) else { return false }
             }
-            return true
+            // A list or table item whose children gave no text: its own label
+            // (value, title, description) is its text. Same filters as text.
+            guard stats.added == addedBefore else { return true }
+            let isItem = info.role.map(ScreenContextWalk.labelledItemRoles.contains) ?? false
+            guard isItem || children.isEmpty else { return true }
+            guard ScreenContextWalk.isAbove(info.frame, input: filter.above) else {
+                if isItem { stats.notAbove += 1 }
+                return true
+            }
+            var label: String?
+            if isItem {
+                for attribute in [kAXValueAttribute, kAXTitleAttribute, kAXDescriptionAttribute] where label == nil {
+                    label = ScreenContextWalk.itemLabel(role: info.role, value: ax.string(element, attribute),
+                                                        title: nil, description: nil)
+                }
+            }
+            guard let text = label else {
+                stats.noteTextless(element, role: info.role, children: children.count, frame: info.frame, ax: ax)
+                return true
+            }
+            stats.added += 1
+            if collector.add(text) { return true }
+            stats.stop = "text limit"
+            return false
         case .skip, .editable:
             return true
         }
@@ -781,6 +883,53 @@ final class ScreenContextCapture {
         }
 
         private static let maxTreeNodes = 400
+        /// Children expanded per parent in the tree summary: the first 2 and
+        /// the last ones (a chat's visible rows are at the end), so one long
+        /// list cannot use up the whole node budget.
+        private static let maxTreeChildren = 12
+
+        /// Shape of the element the app reports at the centre of `frame`, when
+        /// it belongs to the same app and is not the element itself.
+        static func hitShape(_ element: AXUIElement, at frame: CGRect, ax: Reader) -> String {
+            var pid: pid_t = 0
+            guard AXUIElementGetPid(element, &pid) == .success, ax.bound(element) else { return "no pid" }
+            let app = AXUIElementCreateApplication(pid)
+            guard ax.bound(app) else { return "timeout" }
+            var hit: AXUIElement?
+            let result = AXUIElementCopyElementAtPosition(app, Float(frame.midX), Float(frame.midY), &hit)
+            guard result == .success, let found = hit else { return "error \(result.rawValue)" }
+            var hitPid: pid_t = 0
+            guard AXUIElementGetPid(found, &hitPid) == .success, hitPid == pid else { return "other app" }
+            if CFEqual(found, element) { return "same element" }
+            guard case .clear = ScreenContextCapture.secureCheck(found, ax) else { return "secure or unreadable" }
+            let role = ax.string(found, kAXRoleAttribute)
+            return shape(found, role: role, children: ax.children(found, role: role).count, ax: ax)
+        }
+
+        /// Shape of one node: role, subrole, child count, the value's type and
+        /// length, title/description/help lengths, attribute names. Standard
+        /// names and lengths only, never the text.
+        static func shape(_ element: AXUIElement, role: String?, children: Int, ax: Reader) -> String {
+            func length(_ attribute: String) -> String {
+                if let text = ax.string(element, attribute) { return String((text as NSString).length) }
+                return ax.lastError == .success ? "nonString" : "error \(ax.lastError.rawValue)"
+            }
+            func count(_ attribute: String) -> String {
+                if let number = ax.integer(element, attribute) { return String(number) }
+                if let list = ax.list(element, attribute) { return "list \(list)" }
+                return "error \(ax.lastError.rawValue)"
+            }
+            let subrole = ScreenContext.loggableAXName(ax.string(element, kAXSubroleAttribute))
+            let names = ax.attributeNames(element).map { ScreenContext.loggableAXName($0) }
+            let parameterized = ax.parameterizedNames(element).map { ScreenContext.loggableAXName($0) }
+            return "role=\(ScreenContext.loggableAXName(role)) subrole=\(subrole) children=\(children) "
+                + "value=\(ax.valueShape(element)) title=\(length(kAXTitleAttribute)) "
+                + "description=\(length(kAXDescriptionAttribute)) help=\(length(kAXHelpAttribute)) "
+                + "chars=\(count(kAXNumberOfCharactersAttribute)) selectedText=\(length(kAXSelectedTextAttribute)) "
+                + "rows=\(count(kAXRowsAttribute)) columns=\(count(kAXColumnsAttribute)) "
+                + "roleDescription=\(length(kAXRoleDescriptionAttribute)) "
+                + "attrs=[\(names.joined(separator: ","))] pnames=[\(parameterized.joined(separator: ","))]"
+        }
 
         /// Breadth-first summary of the focused window: nodes per role, depth,
         /// text-bearing nodes and their total length, web areas, the node
@@ -793,6 +942,10 @@ final class ScreenContextCapture {
             var maxDepth = 0, staticWithText = 0, staticChars = 0, webAreas = 0, secure = 0
             var textAreas = 0, textAreaChars = 0, textAreaSettable = 0
             var focusedAt = "none"
+            var trimmed = 0
+            var leaves: [String: Int] = [:]
+            var samples: [String] = []
+            var roleShapes: [String: String] = [:]
             while head < queue.count, head < maxTreeNodes, !ax.expired {
                 let (element, depth) = queue[head]
                 head += 1
@@ -820,7 +973,18 @@ final class ScreenContextCapture {
                 if children.isEmpty, ax.lastError != .success, ax.lastError != .noValue {
                     errors["children \(ax.lastError.rawValue)", default: 0] += 1
                 }
-                queue.append(contentsOf: children.map { ($0, depth + 1) })
+                if children.isEmpty, ScreenContextWalk.kind(role: info.role) == .container {
+                    leaves[role, default: 0] += 1
+                    if samples.count < 3 { samples.append(shape(element, role: info.role, children: 0, ax: ax)) }
+                }
+                if let r = info.role, ["AXList", "AXTable", "AXOutline", "AXColumn", "AXGroup", "AXScrollArea"].contains(r),
+                   roleShapes[r] == nil {
+                    roleShapes[r] = shape(element, role: r, children: children.count, ax: ax)
+                }
+                let picked = children.count > maxTreeChildren
+                    ? Array(children.prefix(2)) + Array(children.suffix(maxTreeChildren - 2)) : children
+                trimmed += children.count - picked.count
+                queue.append(contentsOf: picked.map { ($0, depth + 1) })
             }
             let roleList = roles.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
             let errorList = errors.sorted { $0.key < $1.key }.map { "\($0.key)×\($0.value)" }.joined(separator: " ")
@@ -828,7 +992,13 @@ final class ScreenContextCapture {
                 + "depth \(maxDepth), webArea \(webAreas), focused \(focusedAt), secure \(secure), "
                 + "staticText with text \(staticWithText) (\(staticChars) chars), "
                 + "textArea \(textAreas) (settable \(textAreaSettable), \(textAreaChars) chars), "
-                + "errors [\(errorList)], roles [\(roleList)]")
+                + "errors [\(errorList)], roles [\(roleList)], children not expanded \(trimmed)")
+            let leafList = leaves.sorted { $0.value > $1.value }.map { "\($0.key)=\($0.value)" }.joined(separator: " ")
+            inputSaLog("screen diag tree leaves: containers without children [\(leafList)]"
+                + samples.enumerated().map { " | sample \($0.offset + 1): \($0.element)" }.joined())
+            for (role, line) in roleShapes.sorted(by: { $0.key < $1.key }) {
+                inputSaLog("screen diag tree first \(role): \(line)")
+            }
         }
     }
 
@@ -881,6 +1051,11 @@ final class ScreenContextCapture {
 
         func bool(_ element: AXUIElement, _ attribute: String) -> Bool? {
             (copy(element, attribute) as? NSNumber)?.boolValue
+        }
+
+        /// Number of entries when the attribute is an array.
+        func list(_ element: AXUIElement, _ attribute: String) -> Int? {
+            (copy(element, attribute) as? [AnyObject])?.count
         }
 
         func hasStringValue(_ element: AXUIElement) -> Bool {
