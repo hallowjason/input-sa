@@ -152,6 +152,17 @@ extension PreferencesWindowController {
         screenContextSwitch.target = self
         screenContextSwitch.action = #selector(screenContextChanged)
 
+        polishFallbackSwitch = NSSwitch()
+        polishFallbackSwitch.state = FallbackPolish.isEnabled() ? .on : .off
+        polishFallbackSwitch.target = self
+        polishFallbackSwitch.action = #selector(polishFallbackChanged)
+        polishFallbackHostField = NSTextField()
+        polishFallbackHostField.font = DesignTokens.uiFont(12)
+        polishFallbackHostField.placeholderString = FallbackPolish.defaultHost
+        polishFallbackHostField.stringValue = FallbackPolish.hostSetting()
+        polishFallbackHostField.delegate = self   // saved on end-editing, like the key fields
+        polishFallbackHostField.widthAnchor.constraint(equalToConstant: 160).isActive = true
+
         let polishCard = DesignTokens.groupCard([
             polishStatus.row,
             DesignTokens.hairline(),
@@ -160,6 +171,13 @@ extension PreferencesWindowController {
             DesignTokens.row(title: "參考畫面文字",
                              subtitle: "錄音時讀取輸入框與目前視窗的畫面文字，隨雲端整理送出以拼對人名；不讀密碼欄位與密碼管理器",
                              control: screenContextSwitch),
+            DesignTokens.hairline(),
+            DesignTokens.row(title: "Claude／Codex 失敗時改用 Mac mini 整理",
+                             subtitle: "用量用完或連不上時，經 Tailscale 改由自己的 Mac mini 整理；不送畫面文字",
+                             control: polishFallbackSwitch),
+            DesignTokens.hairline(),
+            DesignTokens.row(title: "Mac mini 位址", subtitle: "Tailscale 名稱或 100.x 位址，可加 :連接埠",
+                             control: polishFallbackHostField),
             cliConfigurationSection,
             conditionalSection(rows: [   // not conditional, but reuses the hairline wrapper
                 DesignTokens.row(title: "Gemini API Key", subtitle: "翻譯與口頭加詞使用", control: geminiField),
@@ -288,6 +306,24 @@ extension PreferencesWindowController {
 
     @objc private func liveSegmentsChanged() {
         WhisperVoiceService.liveSegmentsEnabled = (liveSegmentsSwitch.state == .on)
+    }
+
+    @objc private func polishFallbackChanged() {
+        UserDefaults.standard.set(polishFallbackSwitch.state == .on, forKey: FallbackPolish.enabledKey)
+    }
+
+    /// Invalid input is refused (beep) and the saved value shown again.
+    private func savePolishFallbackHost() {
+        guard let field = polishFallbackHostField else { return }
+        let text = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if text.isEmpty {
+            UserDefaults.standard.removeObject(forKey: FallbackPolish.hostKey)
+        } else if FallbackPolish.parseHost(text) != nil {
+            UserDefaults.standard.set(text, forKey: FallbackPolish.hostKey)
+        } else {
+            NSSound.beep()
+        }
+        field.stringValue = FallbackPolish.hostSetting()
     }
 
     @objc private func screenContextChanged() {
@@ -473,5 +509,6 @@ extension PreferencesWindowController {
     public func controlTextDidEndEditing(_ obj: Notification) {
         saveAPIKeys()
         saveCommunityNickname()
+        savePolishFallbackHost()
     }
 }

@@ -9,6 +9,7 @@ final class APIKeyStore {
         static let groq      = "com.inputsa.inputmethod.groq"
         static let gemini    = "com.inputsa.inputmethod.gemini"
         static let googleStt = "com.inputsa.inputmethod.googlestt"
+        static let polishFallback = "com.inputsa.inputmethod.polishfallback"
     }
 
     private static let voiceProviderKey = "com.inputsa.voiceProvider"
@@ -101,6 +102,14 @@ final class APIKeyStore {
     var googleSttKey: String {
         get { load(service: Service.googleStt) ?? "" }
         set { save(service: Service.googleStt, value: newValue) }
+    }
+
+    // MARK: - Backup polish server (Mac mini)
+    /// Bearer key for the backup polish server. Written once from the server
+    /// (piped straight into the Keychain, never shown); read-only in the UI.
+    var polishFallbackKey: String {
+        get { load(service: Service.polishFallback) ?? "" }
+        set { save(service: Service.polishFallback, value: newValue) }
     }
 
     // MARK: - Keychain helpers

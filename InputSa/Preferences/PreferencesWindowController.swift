@@ -43,6 +43,8 @@ final class PreferencesWindowController: NSWindowController, NSWindowDelegate,
     var liveSegmentsSwitch: NSSwitch!
     var screenContextSwitch: NSSwitch!
     var autoVocabularySwitch: NSSwitch!
+    var polishFallbackSwitch: NSSwitch!
+    var polishFallbackHostField: NSTextField!
     var cleanupStylePicker: NSPopUpButton!
     var voiceProviderChoices: SoftChoiceGrid!
     var polishProviderChoices: SoftChoiceGrid!

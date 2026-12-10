@@ -40,6 +40,7 @@ run_test whisper-model tests/WhisperModelTests.swift InputSa/AIServices/ModelCat
 run_test whisper-download tests/WhisperDownloadTests.swift InputSa/AIServices/ModelCatalog.swift InputSa/AIServices/ModelManager.swift
 run_test speech-hints tests/SpeechRecognitionHintTests.swift InputSa/AIServices/SpeechRecognitionHints.swift InputSa/AIServices/DojoCorrectionTable.swift InputSa/AIServices/VocabularyPhonetics.swift
 run_test cli-text tests/CLITextServiceTests.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
+run_test polish-fallback tests/FallbackPolishTests.swift InputSa/AIServices/FallbackPolish.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
 bash -n build.sh install.sh package-release.sh tools/sign-app.sh tools/prepare-whisper-runtime.sh tools/prepare-whisper-model.sh
 git diff --check
-echo "All 19 local test suites and script syntax checks passed."
+echo "All 20 local test suites and script syntax checks passed."

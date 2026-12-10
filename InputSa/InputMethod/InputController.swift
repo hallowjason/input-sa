@@ -1144,6 +1144,7 @@ final class InputController: NSObject {
         priorContext: String? = nil,
         screenContext: ScreenContext? = nil,
         onPartial: ((String) -> Void)? = nil,
+        onFallback: ((String) -> Void)? = nil,
         completion: @escaping (Result<String, Error>) -> Void
     ) -> CLITextRequest? {
         switch provider {
@@ -1160,10 +1161,60 @@ final class InputController: NSObject {
                                                onPartial: onPartial, completion: completion)
             return nil
         case .codex, .claude:
+            let fallbackOn = FallbackPolish.isEnabled()
+            // Within 10 minutes of a usage-limit failure the CLI would fail
+            // again; go straight to the backup instead of waiting for it.
+            if fallbackOn, polishFallbackCooldown.isActive(for: provider) {
+                runPolishFallback(text: text, mode: mode, priorContext: priorContext, reason: .usageLimit,
+                                  provider: provider, onFallback: onFallback, completion: completion)
+                return nil
+            }
             return CLITextService.shared.enhance(text: text, mode: mode, provider: provider,
-                priorContext: priorContext, screenContext: screenContext, completion: completion)
+                priorContext: priorContext, screenContext: screenContext) { [weak self] result in
+                guard case .failure(let error) = result, fallbackOn,
+                      let reason = FallbackPolish.reason(provider: provider, error: error) else {
+                    return completion(result)
+                }
+                DispatchQueue.main.async {
+                    guard let self = self else { return completion(result) }
+                    if reason == .usageLimit { self.polishFallbackCooldown.noteUsageLimit(provider: provider) }
+                    self.runPolishFallback(text: text, mode: mode, priorContext: priorContext, reason: reason,
+                                           provider: provider, onFallback: onFallback, completion: completion)
+                }
+            }
         }
     }
+
+    /// Usage-limit cool-down for the CLI providers (main thread only).
+    private var polishFallbackCooldown = FallbackPolish.Cooldown()
+
+    /// Polishes on the backup server (Mac mini). Screen context is never
+    /// passed on: the small model has not been evaluated with it. Vocabulary
+    /// and prior context go in the prompt as usual. Main thread.
+    private func runPolishFallback(text: String, mode: TranscriptionMode, priorContext: String?,
+                                   reason: FallbackPolish.Reason, provider: APIKeyStore.PolishProvider,
+                                   onFallback: ((String) -> Void)?,
+                                   completion: @escaping (Result<String, Error>) -> Void) {
+        let why = FallbackPolish.describe(reason, provider: provider)
+        let began = Date()
+        onFallback?(why)
+        FallbackPolishService.shared.enhance(text: text, mode: mode, priorContext: priorContext) { [weak self] result in
+            let ms = Int(Date().timeIntervalSince(began) * 1000)
+            switch result {
+            case .success(let polished):
+                self?.debugLog("polish fallback used (reason=\(reason.rawValue), \(ms) ms, \(text.count) → \(polished.count) chars)")
+                completion(.success(polished))
+            case .failure(let failure):
+                self?.debugLog("polish fallback failed (reason=\(reason.rawValue), error=\(failure.category), \(ms) ms, \(text.count) chars)")
+                completion(.failure(FallbackPolishError(reason: why, failure: failure)))
+            }
+        }
+    }
+
+    /// Set when this dictation's polish came from the backup server.
+    private var polishFallbackNote: String?
+
+    private static func fallbackNotice(_ why: String) -> String { "已改用備援整理（\(why)）" }
 
     // MARK: - Prior-context buffer (Gemini dictation polish only)
 
@@ -1231,6 +1282,7 @@ final class InputController: NSObject {
         }
         // Recognised in one pass (short, or a piece failed): drop any piece work.
         resetLivePolish()
+        polishFallbackNote = nil
         dictationHUD.setStatus("\(providerTag) 整理中 · \(dictationStyle.title)")
         debugLog("polish started (\(providerTag), \(transcript.count) chars)")
         let screenContext = screenContextForPolish(provider: provider)
@@ -1248,6 +1300,11 @@ final class InputController: NSObject {
                           self.dictationSession?.phase == .polishing else { return }
                     self.dictationHUD.setText(partial)
                 }
+            },
+            onFallback: { [weak self] why in
+                guard let self = self, self.dictationSession?.id == token else { return }
+                self.polishFallbackNote = why
+                self.dictationHUD.setStatus("改用 Mac mini 備援整理中（\(why)）")
             }
         ) { [weak self] result in
             DispatchQueue.main.async {
@@ -1271,7 +1328,8 @@ final class InputController: NSObject {
                     let final = TranscriptNumberFormatter.format(converted)
                     let newlines = final.filter { $0 == "\n" }.count
                     self.debugLog("polish OK (\(transcript.count) → \(final.count) chars, \(newlines) newlines)")
-                    self.completeDictation(text: final, aiText: polished, token: token)
+                    self.completeDictation(text: final, aiText: polished,
+                                           fallbackReason: self.polishFallbackNote.map(Self.fallbackNotice), token: token)
                 case .failure(let err):
                     // Fall back to the raw transcript, but tell the user polish didn't run —
                     // silent fallback made key/network failures look like a formatting bug.
@@ -1279,7 +1337,8 @@ final class InputController: NSObject {
                     // exists as a rules layer: it must protect the raw-transcript fallback too).
                     self.debugLog("polish FAILED: \(err.localizedDescription) — injecting raw transcript")
                     self.completeDictation(text: transcript, aiText: nil,
-                                           fallbackReason: "AI 整理失敗，已保留辨識原文", token: token)
+                                           fallbackReason: (err as? FallbackPolishError)?.errorDescription
+                                               ?? "AI 整理失敗，已保留辨識原文", token: token)
                 }
             }
         }
@@ -1291,6 +1350,7 @@ final class InputController: NSObject {
         livePolish = SegmentedPolish()
         livePieceCount = 0
         livePolishFailure = nil
+        polishFallbackNote = nil
     }
 
     /// Polish one recognised piece as soon as it arrives. Pieces skip polishing
@@ -1306,7 +1366,11 @@ final class InputController: NSObject {
         let context = provider == .apple ? nil : (livePolish.context(before: index) ?? priorContextForPolish())
         let screenContext = screenContextForPolish(provider: provider)
         let request = dispatchPolish(text: text, mode: dictationMode, provider: provider, priorContext: context,
-                                     screenContext: screenContext) { [weak self] result in
+                                     screenContext: screenContext,
+                                     onFallback: { [weak self] why in
+                                         guard self?.dictationSession?.id == token else { return }
+                                         self?.polishFallbackNote = why
+                                     }) { [weak self] result in
             DispatchQueue.main.async {
                 guard let self = self, self.dictationSession?.id == token else { return }
                 var polished = (try? result.get()).map(OpenCCConverter.shared.convertIfSimplified)
@@ -1336,12 +1400,15 @@ final class InputController: NSObject {
         let count = livePieceCount
         let failure = livePolishFailure
         livePolishFailure = nil
+        let fallbackNote = polishFallbackNote
+        polishFallbackNote = nil
         livePolishRequests = []
         livePieceCount = 0
         let final = TranscriptNumberFormatter.format(output.text)
         debugLog("polish OK (live, \(count) pieces → \(final.count) chars\(output.anyFailed ? ", some kept as recognised" : ""))")
         completeDictation(text: final, aiText: output.polishedText.isEmpty ? nil : output.polishedText,
-                          fallbackReason: output.anyFailed ? (failure ?? "部分段落 AI 整理失敗，已保留該段辨識原文") : nil, token: token)
+                          fallbackReason: output.anyFailed ? (failure ?? "部分段落 AI 整理失敗，已保留該段辨識原文")
+                              : fallbackNote.map(Self.fallbackNotice), token: token)
     }
 
     /// HUD line for streaming partials — the label plus the tail of what has
