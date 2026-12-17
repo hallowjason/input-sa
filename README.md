@@ -7,10 +7,20 @@ v3.2 改成單層偏好導覽與點按兩次錄音，翻譯先看原文再選語
 ## 快速安裝
 
 1. 到 [Releases](../../releases) 頁面下載最新的 `Input-sa-vX.Y.Z.zip`，解壓縮後把 `Input-sa.app` 拖進「應用程式」資料夾。
-2. **第一次開啟會被 Gatekeeper 擋下**（因為不是從 App Store 或付費開發者憑證簽的）：在「應用程式」裡對 `Input-sa.app` **按右鍵 → 打開**，跳出的警告視窗再按一次「打開」即可，之後正常雙擊就能開。
-3. 系統會跳出「輔助使用功能」授權請求 → 前往 **系統設定 → 隱私權與安全性 → 輔助使用功能**，開啟 `Input-sa`。
-4. 選單列圖示 → **偏好設定**（或按 `Ctrl+Option+P`）→「語音與整理」選擇引擎。雲端服務填入自己的 API Key；本地 Whisper 可從「管理模型…」下載，無需語音 API Key。
-5. 完成！在任何輸入框點按右 Option 開始說話，再按一下結束，文字整理後就會出現。
+2. 雙擊打開。**第一次會被 Mac 擋下**，因為這個 App 沒有經過 Apple 認證（不是從 App Store 下載，也沒有付費開發者憑證）：
+   - 先關掉警告視窗。
+   - 打開「系統設定 → 隱私權與安全性」，往下捲動，找到 Input-sa 那一行，按「強制打開」。
+   - 警告會再出現一次，按「打開」。之後就能正常雙擊打開。
+   - macOS 14（含）以前的版本，也可以在「應用程式」裡對 `Input-sa.app` 按右鍵 →「打開」。
+3. 打開後會出現**設定精靈**，跟著做完五步就能用：
+   1. 允許麥克風和「輔助使用」兩個權限。
+   2. 選語音辨識方式：本地 Whisper（不用金鑰，要下載約 1.6 GB 的模型）或 Groq 雲端（要貼 API Key）。
+   3. 選要不要整理文字：不整理、Gemini（要貼 API Key）或 Apple 本地。
+   4. 要不要加入道場常用詞（給一貫道道親用，不是的話不用勾）。
+   5. 在精靈裡試講一次。
+4. 完成！在任何輸入框點按右 Option 開始說話，再按一下結束，文字就會出現。
+
+沒有任何 API Key 也能用：選「本地 Whisper」＋「不整理」。精靈關掉後，可以從選單列圖示的「設定精靈…」再打開，或按 `Ctrl+Option+P` 開偏好設定。
 
 想開機自動啟動：**系統設定 → 一般 → 登入項目與延伸功能** → 點 `+` 選擇 `Input-sa.app`。
 
@@ -53,6 +63,8 @@ Whisper 錄音時定期顯示尾段的暫時字幕，結束後重新辨識完整
 
 「字詞庫」分頁統一管理人名、專有名詞與常用字詞，以編號列出，說話時不必切換道場模式。可以手動新增，或點按右 Shift 開始「口頭加詞」，再按一下結束、確認後儲存；現有詞條會保留。
 
+道場常用詞和「共編」詞條（其他道親分享、審核過的詞）只有在設定精靈第 4 步勾選後才會加入並同步；之後想加入，從選單列「設定精靈…」重新打開勾選即可。
+
 詞庫提供給 AI 作為拼寫參考，本地 Whisper、Groq 與 Google STT 也會收到限量的專有名詞辨識提示，包括 Codex／Claude 的拼寫；不對全文強制做同音替換。詞多時，與本句明確相關的詞優先進入 AI 提示。舊的 `tier`、`phonetic` 欄位與 `dojo_corrections.json` 路徑保留以相容存檔，不再代表模式或自動替換規則。
 
 ## 翻譯面板與自然改口
@@ -85,7 +97,7 @@ cd input-sa
 ./install.sh
 ```
 
-本地測試：`bash tools/test.sh`（14 套隔離測試，不讀個人資料或使用麥克風）。重新建立 Whisper：`bash tools/prepare-whisper-runtime.sh`；模型下載工具：`bash tools/prepare-whisper-model.sh`。真實音訊測試見 `tests/WhisperRuntimeTests.swift`。
+本地測試：`bash tools/test.sh`（23 套隔離測試，不讀個人資料或使用麥克風）。重新建立 Whisper：`bash tools/prepare-whisper-runtime.sh`；模型下載工具：`bash tools/prepare-whisper-model.sh`。真實音訊測試見 `tests/WhisperRuntimeTests.swift`。
 
 日常編譯直接使用 `vendor/whisper/` 的現成引擎，不必重抓 CMake 或重編 whisper.cpp。模型工具預設重用 App 的 `~/Library/Application Support/InputSa/models/`，經相同 SHA-256 驗證後直接使用；需要隔離測試時仍可明確傳入另一個目錄。`build/` 是可重建的輸出與開發暫存；已完成安裝與發布後可清除，原始碼、`vendor/` 的引擎／函式庫與 `InputSa/Resources/model/` 的本地模型要保留。
 

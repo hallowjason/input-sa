@@ -16,6 +16,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var terminationSignal: DispatchSourceSignal?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // Decided in main.swift, before any store could create the data folder.
+        let firstRun = firstRunOutcome
+        inputSaLog("first run: \(firstRun.rawValue)")
         _ = ModelManager.shared   // start model verification now, not at the first recording
         ScreenContextCapture.installProbeObserver()   // inert unless screen-context diagnostics are on
         DispatchQueue.global(qos: .utility).async { _ = HabitExampleStore.shared }   // load off the main thread
@@ -38,28 +41,20 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // Load bounded local history before the event tap starts; recording
         // callbacks only snapshot its in-memory write generation.
         _ = TranscriptHistoryStore.shared
+        setupEditMenu()
         setupStatusItem()
 
-        // Request microphone permission (required for AVAudioRecorder).
-        // Must be requested at launch — AVAudioRecorder silently records silence when denied.
-        requestMicrophonePermission()
-
-        // Request / check Accessibility permission (required for CGEventTap + AXUIElement)
-        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
-        let trusted = AXIsProcessTrustedWithOptions(options)
-        NSLog("[InputSa] Accessibility trusted: \(trusted)")
-
-        if trusted {
-            inputController.start()
+        if firstRun.showsGuide {
+            // New user: the guide asks for each permission with an explanation,
+            // instead of two system prompts appearing at once.
+            startInputWhenTrusted(prompt: false)
+            OnboardingWindowController.shared.show()
         } else {
-            accessibilityPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
-                if AXIsProcessTrusted() {
-                    timer.invalidate()
-                    self?.accessibilityPollTimer = nil
-                    self?.inputController.start()
-                    NSLog("[InputSa] Accessibility granted — CGEventTap started")
-                }
-            }
+            // Request microphone permission (required for AVAudioRecorder).
+            // Must be requested at launch — AVAudioRecorder silently records silence when denied.
+            requestMicrophonePermission()
+            // Request / check Accessibility permission (required for CGEventTap + AXUIElement)
+            startInputWhenTrusted(prompt: true)
         }
 
         // Pull the community-shared dojo vocabulary. Fire-and-forget and off the
@@ -75,6 +70,27 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             alert.messageText = "安裝不完整"
             alert.informativeText = "找不到本地語音模型（model.int8.onnx / tokens.txt）。請重新執行 install.sh 或重新下載完整安裝包。"
             alert.runModal()
+        }
+    }
+
+    /// Start the key listener now if Accessibility is granted, otherwise as
+    /// soon as it is (checked every second).
+    private func startInputWhenTrusted(prompt: Bool) {
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: prompt] as CFDictionary
+        let trusted = AXIsProcessTrustedWithOptions(options)
+        NSLog("[InputSa] Accessibility trusted: \(trusted)")
+        if trusted {
+            inputController.start()
+            return
+        }
+        guard accessibilityPollTimer == nil else { return }
+        accessibilityPollTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] timer in
+            if AXIsProcessTrusted() {
+                timer.invalidate()
+                self?.accessibilityPollTimer = nil
+                self?.inputController.start()
+                NSLog("[InputSa] Accessibility granted — CGEventTap started")
+            }
         }
     }
 
@@ -111,6 +127,30 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         isTerminating = true
         inputController.prepareToTerminate { sender.reply(toApplicationShouldTerminate: true) }
         return .terminateLater
+    }
+
+    /// A menu-bar-only app has no menu bar of its own, so ⌘V/⌘C/⌘A in its
+    /// text fields (API keys, the setup guide's test field — which also
+    /// receives our own dictation paste) went nowhere. A main menu with the
+    /// standard Edit items routes those key equivalents; it is never shown.
+    private func setupEditMenu() {
+        let main = NSMenu()
+        let appItem = NSMenuItem()
+        appItem.submenu = NSMenu(title: "Input-sa")
+        main.addItem(appItem)
+        let editItem = NSMenuItem()
+        let edit = NSMenu(title: "編輯")
+        edit.addItem(withTitle: "還原", action: Selector(("undo:")), keyEquivalent: "z")
+        let redo = edit.addItem(withTitle: "重做", action: Selector(("redo:")), keyEquivalent: "z")
+        redo.keyEquivalentModifierMask = [.command, .shift]
+        edit.addItem(.separator())
+        edit.addItem(withTitle: "剪下", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+        edit.addItem(withTitle: "拷貝", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+        edit.addItem(withTitle: "貼上", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+        edit.addItem(withTitle: "全選", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+        editItem.submenu = edit
+        main.addItem(editItem)
+        NSApp.mainMenu = main
     }
 
     // MARK: - Status Bar
@@ -160,6 +200,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.addItem(withTitle: "劃詞問答：選字後按 Ctrl+Option+Q 開始，再按一下顯示答案", action: nil, keyEquivalent: "")
         menu.addItem(withTitle: "劃詞翻譯：選字後按 Ctrl+Option+T，浮窗顯示譯文", action: nil, keyEquivalent: "")
         menu.addItem(NSMenuItem.separator())
+        menu.addItem(withTitle: "設定精靈…", action: #selector(openSetupGuide), keyEquivalent: "")
+            .target = self
         menu.addItem(withTitle: "系統診斷...", action: #selector(runDiagnostics), keyEquivalent: "")
             .target = self
         menu.addItem(withTitle: "關於 Input-sa", action: #selector(showAbout), keyEquivalent: "")
@@ -232,6 +274,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     @objc private func showAbout() {
         NSApp.orderFrontStandardAboutPanel(nil)
+    }
+
+    @objc private func openSetupGuide() {
+        OnboardingWindowController.shared.show()
     }
 
     @objc private func runDiagnostics() {

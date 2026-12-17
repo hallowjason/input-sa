@@ -162,7 +162,7 @@ extension PreferencesWindowController {
         polishFallbackSwitch.action = #selector(polishFallbackChanged)
         polishFallbackHostField = NSTextField()
         polishFallbackHostField.font = DesignTokens.uiFont(12)
-        polishFallbackHostField.placeholderString = FallbackPolish.defaultHost
+        polishFallbackHostField.placeholderString = FallbackPolish.hostPlaceholder
         polishFallbackHostField.stringValue = FallbackPolish.hostSetting()
         polishFallbackHostField.delegate = self   // saved on end-editing, like the key fields
         polishFallbackHostField.widthAnchor.constraint(equalToConstant: 160).isActive = true
@@ -384,6 +384,7 @@ extension PreferencesWindowController {
             NSSound.beep()
         }
         field.stringValue = FallbackPolish.hostSetting()
+        polishFallbackSwitch.state = FallbackPolish.isEnabled() ? .on : .off
     }
 
     @objc private func screenContextChanged() {

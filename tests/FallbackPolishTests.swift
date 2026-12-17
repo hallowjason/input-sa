@@ -53,9 +53,15 @@ enum FallbackPolishTests {
         for bad in ["", "http://mac-mini", "mac-mini/v1", "mac-mini:0", "mac-mini:abc", "a:b:c", "-x", "[::1]", "user@host", "mac mini"] {
             check("rejects host \"\(bad)\"", F.parseHost(bad) == nil)
         }
-        check("default host when unset", F.hostSetting(UserDefaults(suiteName: "fallback-tests-\(UUID().uuidString)")!) == "mac-mini")
         let defaults = UserDefaults(suiteName: "fallback-tests-\(UUID().uuidString)")!
-        check("backup defaults on", F.isEnabled(defaults))
+        check("no host when unset", F.hostSetting(defaults) == "")
+        check("backup off without a host (new install)", !F.isEnabled(defaults))
+        defaults.set(true, forKey: F.enabledKey)
+        check("switch alone does not enable it", !F.isEnabled(defaults))
+        defaults.removeObject(forKey: F.enabledKey)
+        defaults.set(" mac-mini ", forKey: F.hostKey)
+        check("saved host is trimmed", F.hostSetting(defaults) == "mac-mini")
+        check("backup on once a host is saved", F.isEnabled(defaults))
         defaults.set(false, forKey: F.enabledKey)
         check("backup can be turned off", !F.isEnabled(defaults))
 

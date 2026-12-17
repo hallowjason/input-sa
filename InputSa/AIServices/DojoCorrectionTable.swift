@@ -224,6 +224,8 @@ final class DojoCorrectionTable {
         }
 
         if !fm.fileExists(atPath: supportURL.path) {
+            // A new user who did not ask for the dojo terms starts empty.
+            guard seedEnabled else { return [] }
             seedApplicationSupport(to: supportURL)
         }
 
@@ -232,6 +234,25 @@ final class DojoCorrectionTable {
         }
         // Seeding failed (e.g. no bundle resource) — last resort: read the bundle.
         return decodeEntries(at: bundledSeedURL)
+    }
+
+    /// Mirrors `FirstRunPolicy.vocabularySeedKey` (kept as a literal so this
+    /// file still compiles alone in the unit tests). Unset means seed.
+    private static var seedEnabled: Bool {
+        let key = "com.inputsa.vocabularySeed"
+        return UserDefaults.standard.object(forKey: key) == nil ? true : UserDefaults.standard.bool(forKey: key)
+    }
+
+    /// The setup guide's "add the dojo terms" choice: merge the bundled terms
+    /// into the personal list, keeping every existing entry. Returns how many
+    /// were added, or nil when the list could not be saved.
+    @discardableResult
+    func addBundledTerms() -> Int? {
+        let seed = Self.decodeEntries(at: Self.bundledSeedURL)
+        let existing = Set(_personal.map(Self.dedupKey))
+        let additions = seed.filter { !existing.contains(Self.dedupKey($0)) }
+        guard !additions.isEmpty else { return 0 }
+        return save(_personal + additions) ? additions.count : nil
     }
 
     /// Copy the bundled seed into Application Support, creating the directory.

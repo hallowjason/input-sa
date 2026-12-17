@@ -37,6 +37,11 @@ final class DojoSharedSync {
     /// Fetch the approved shared vocabulary and merge it into the local table.
     /// `completion` fires on the main thread with whether the cache was updated.
     func syncNow(completion: ((Bool) -> Void)? = nil) {
+        // Off for new users until they choose the dojo vocabulary.
+        guard FirstRunPolicy.isSharedVocabularyEnabled() else {
+            DispatchQueue.main.async { completion?(false) }
+            return
+        }
         var request = URLRequest(url: Self.endpoint)
         request.httpMethod = "GET"
         request.timeoutInterval = Self.timeout

@@ -8,20 +8,23 @@ import Foundation
 enum FallbackPolish {
     // MARK: Settings
 
-    /// Unset means on (the user asked for the backup).
+    /// Unset means on, but only once a host is saved: the backup is the
+    /// user's own server, so a new install without one never tries it.
     static let enabledKey = "com.inputsa.polishFallback"
     /// "name", "name:port" or an IPv4 address; must resolve to a Tailscale address.
     static let hostKey = "com.inputsa.polishFallback.host"
-    static let defaultHost = "mac-mini"
+    /// Example shown in the empty host field; never used as a value.
+    static let hostPlaceholder = "例如 my-mac-mini"
     static let defaultPort = 8742
 
     static func isEnabled(_ defaults: UserDefaults = .standard) -> Bool {
-        defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
+        guard !hostSetting(defaults).isEmpty else { return false }
+        return defaults.object(forKey: enabledKey) == nil ? true : defaults.bool(forKey: enabledKey)
     }
 
+    /// The saved host, or "" when none is set.
     static func hostSetting(_ defaults: UserDefaults = .standard) -> String {
-        let raw = defaults.string(forKey: hostKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        return raw.isEmpty ? defaultHost : raw
+        defaults.string(forKey: hostKey)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
     }
 
     // MARK: When to fall back

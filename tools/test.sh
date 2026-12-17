@@ -43,6 +43,7 @@ run_test cli-text tests/CLITextServiceTests.swift InputSa/AIServices/CLIProcessR
 run_test polish-fallback tests/FallbackPolishTests.swift InputSa/AIServices/FallbackPolish.swift InputSa/AIServices/CLIProcessRunner.swift InputSa/AIServices/CLITextService.swift InputSa/AIServices/APIKeyStore.swift "${PROMPTS[@]}"
 run_test habit-examples tests/HabitExamplesTests.swift "${PROMPTS[@]}"
 run_test screen-ocr tests/ScreenContextOCRTests.swift InputSa/AIServices/ScreenContextOCR.swift "${PROMPTS[@]}"
+run_test first-run tests/FirstRunPolicyTests.swift InputSa/App/FirstRunPolicy.swift
 bash -n build.sh install.sh package-release.sh tools/sign-app.sh tools/prepare-whisper-runtime.sh tools/prepare-whisper-model.sh
 git diff --check
-echo "All 22 local test suites and script syntax checks passed."
+echo "All 23 local test suites and script syntax checks passed."
